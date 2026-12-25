@@ -1,16 +1,23 @@
 /**
- * Loop API client — keeps the Bearer session token in JS memory (never localStorage).
+ * Loop API client.
+ *
+ * The canonical frontend keeps all backend access behind this module. During
+ * Stage 5 the donor UI continues to use its existing call sites while this
+ * adapter translates them to the FastAPI `/api/v1` contract.
  */
 import { parseRetryAfterSeconds } from './utils/ux';
 
-let accessToken: string | null = null;
+let accessToken: string | null = sessionStorage.getItem('loop_access_token');
 let onUnauthorizedHandler: ((reason?: string) => void) | null = null;
 let unauthorizedDispatched = false;
 
 export function setAccessToken(token: string | null): void {
   accessToken = token;
   if (token) {
+    sessionStorage.setItem('loop_access_token', token);
     unauthorizedDispatched = false;
+  } else {
+    sessionStorage.removeItem('loop_access_token');
   }
 }
 
@@ -41,6 +48,19 @@ export class ApiError extends Error {
 }
 
 function sanitizeResponseMessage(data: unknown, status: number): string {
+  if (typeof data === 'object' && data !== null && 'detail' in data) {
+    const detail = (data as { detail: unknown }).detail;
+    if (Array.isArray(detail)) {
+      const messages = detail
+        .map((item) => (typeof item === 'object' && item !== null && 'msg' in item ? String((item as { msg: unknown }).msg) : ''))
+        .filter(Boolean);
+      if (messages.length > 0) return messages.join(' ');
+    }
+    const raw = String(detail ?? '').trim();
+    if (raw && !raw.startsWith('<!') && !/\n\s*at\s+/.test(raw)) {
+      return raw;
+    }
+  }
   if (typeof data === 'object' && data !== null && 'error' in data) {
     const raw = String((data as { error: unknown }).error ?? '').trim();
     if (raw && !raw.startsWith('<!') && !/\n\s*at\s+/.test(raw)) {
@@ -52,14 +72,321 @@ function sanitizeResponseMessage(data: unknown, status: number): string {
   if (status === 403) return 'You do not have permission to perform this action.';
   if (status === 404) return 'The requested resource was not found.';
   if (status === 409) return 'This request conflicts with existing data.';
+  if (status === 422) return 'The submitted data is invalid.';
   if (status >= 500) return 'The server encountered an error while processing your request.';
   return `Request failed (${status})`;
 }
 
-export async function apiFetch<T>(
-  path: string,
-  options: RequestInit = {}
-): Promise<T> {
+function toMs(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function unavailable(feature: string): ApiError {
+  return new ApiError(`${feature} is not available until the FastAPI implementation is integrated in Stage 6.`, 501);
+}
+
+function mapMonitor(raw: any): any {
+  return {
+    id: String(raw.id),
+    name: raw.name,
+    url: raw.url,
+    serviceType: raw.monitor_type ?? 'website',
+    httpMethod: String(raw.http_method ?? 'GET').toUpperCase() === 'HEAD' ? 'HEAD' : 'GET',
+    intervalSec: Number(raw.interval_seconds ?? 60),
+    timeoutMs: Number(raw.timeout_seconds ?? 10) * 1000,
+    expectedStatusMin: Number(raw.expected_status_code ?? 200),
+    expectedStatusMax: Number(raw.expected_status_code ?? 200),
+    failureThreshold: Number(raw.failure_threshold ?? 3),
+    enabled: Boolean(raw.enabled),
+    isPublic: false,
+    currentStatus: raw.current_status === 'up' ? 'up' : raw.current_status === 'down' ? 'down' : raw.current_status === 'degraded' ? 'degraded' : 'pending',
+    consecutiveFailures: Number(raw.consecutive_failures ?? 0),
+    lastCheckedAt: toMs(raw.last_checked_at),
+    lastLatencyMs: null,
+    lastStatusCode: null,
+    lastError: null,
+    nextCheckAt: toMs(raw.next_check_at) ?? Date.now(),
+    createdAt: toMs(raw.created_at) ?? Date.now(),
+    updatedAt: toMs(raw.updated_at) ?? Date.now(),
+  };
+}
+
+function mapIncident(raw: any): any {
+  return {
+    id: String(raw.id),
+    monitor_id: String(raw.monitor_id),
+    monitor_name: undefined,
+    monitor_url: undefined,
+    user_id: '',
+    status: raw.state === 'resolved' ? 'resolved' : raw.state === 'resolving' ? 'acknowledged' : 'active',
+    title: raw.title,
+    summary: raw.description || raw.title,
+    trigger_failures: Number(raw.failure_count ?? 0),
+    started_at: toMs(raw.started_at) ?? Date.now(),
+    acknowledged_at: null,
+    resolved_at: toMs(raw.resolved_at),
+    resolution_duration_sec: raw.resolution_duration_seconds ?? null,
+    resolution_note: null,
+  };
+}
+
+function mapDeployment(raw: any): any {
+  return {
+    id: String(raw.id),
+    user_id: '',
+    monitor_id: raw.monitor_id === null || raw.monitor_id === undefined ? null : String(raw.monitor_id),
+    monitor_name: null,
+    app_name: raw.application_name,
+    environment: raw.environment,
+    version: raw.version,
+    commit_sha: raw.commit_sha,
+    result: raw.result === 'failure' ? 'failed' : raw.result,
+    source: 'manual',
+    deployed_at: toMs(raw.deployed_at) ?? Date.now(),
+    notes: null,
+  };
+}
+
+function mapCheck(raw: any): any {
+  return {
+    id: String(raw.id),
+    checkedAt: toMs(raw.checked_at) ?? Date.now(),
+    ok: Boolean(raw.success),
+    statusCode: raw.status_code ?? null,
+    latencyMs: Number(raw.latency_ms ?? 0),
+    errorType: null,
+    errorMessage: raw.error_message ?? null,
+    resolvedIp: null,
+    redirectCount: 0,
+    securityBlocked: false,
+  };
+}
+
+function mapUser(raw: any): any {
+  return {
+    id: String(raw.id),
+    email: raw.email,
+    fullName: raw.full_name || raw.email,
+    role: raw.role ?? 'user',
+    statusPageSlug: '',
+    statusPageTitle: '',
+    monitorQuota: 0,
+    monitorsUsed: 0,
+    createdAt: toMs(raw.created_at) ?? Date.now(),
+    hasPassword: true,
+    linkedProviders: [],
+  };
+}
+
+function mapPublicStatus(raw: any): any {
+  const status = raw.status === 'up' ? 'operational' : raw.status === 'down' ? 'major_outage' : 'degraded';
+  return {
+    slug: String(raw.monitor_id),
+    title: raw.name,
+    overallStatus: status,
+    updatedAt: toMs(raw.last_checked_at) ?? Date.now(),
+    services: [
+      {
+        id: String(raw.monitor_id),
+        name: raw.name,
+        serviceType: 'website',
+        status: raw.status === 'up' ? 'up' : raw.status === 'down' ? 'down' : 'degraded',
+        lastCheckedAt: toMs(raw.last_checked_at),
+        avgLatency24hMs: null,
+        uptime24hPct: null,
+        uptime7dPct: null,
+        uptime30dPct: null,
+        availabilityBuckets: [],
+      },
+    ],
+    activeIncidents: (raw.incidents || [])
+      .filter((item: any) => item.state !== 'resolved')
+      .map((item: any) => ({
+        id: String(item.id),
+        service_name: raw.name,
+        status: item.state,
+        title: item.title,
+        started_at: toMs(item.started_at) ?? Date.now(),
+      })),
+    incidentHistory: (raw.incidents || []).map((item: any) => ({
+      id: String(item.id),
+      service_name: raw.name,
+      status: item.state,
+      title: item.title,
+      started_at: toMs(item.started_at) ?? Date.now(),
+      resolved_at: toMs(item.resolved_at),
+      resolution_duration_sec: null,
+    })),
+  };
+}
+
+function normalizePath(path: string): string {
+  if (path === '/api/auth/me') return '/api/v1/auth/me';
+  if (path === '/api/auth/register') return '/api/v1/auth/register';
+  if (path === '/api/auth/login') return '/api/v1/auth/login';
+  if (path === '/api/auth/logout') return '/api/v1/auth/logout';
+  if (path === '/api/monitors') return '/api/v1/monitors';
+  if (path === '/api/monitors/validate-url' || path === '/api/monitors/starter') return path;
+  const monitorMatch = path.match(/^\/api\/monitors\/([^/]+)(?:\/(check|checks))?$/);
+  if (monitorMatch) {
+    const id = monitorMatch[1];
+    const suffix = monitorMatch[2];
+    if (suffix === 'check') return `/api/v1/${encodeURIComponent(id)}/run`;
+    if (suffix === 'checks') return `/api/v1/${encodeURIComponent(id)}/results`;
+    return `/api/v1/monitors/${encodeURIComponent(id)}`;
+  }
+  if (path === '/api/incidents') return '/api/v1/incidents';
+  const incidentMatch = path.match(/^\/api\/incidents\/([^/]+)$/);
+  if (incidentMatch) return `/api/v1/incidents/${encodeURIComponent(incidentMatch[1])}`;
+  if (path === '/api/deployments') return '/api/v1/deployments';
+  const analyticsMatch = path.match(/^\/api\/analytics\/monitors\/([^/]+)\/uptime$/);
+  if (analyticsMatch) return `/api/v1/${encodeURIComponent(analyticsMatch[1])}/uptime`;
+  if (path === '/api/status') return '/api/v1/status';
+  const statusMatch = path.match(/^\/api\/status\/(.+)$/);
+  if (statusMatch) return `/api/v1/deployments/status/${encodeURIComponent(statusMatch[1])}`;
+  if (path === '/api/dashboard' || path === '/api/notifications' || path.startsWith('/api/account') || path.startsWith('/api/notifications/') || path === '/api/auth/google' || path === '/api/auth/google/config' || path.startsWith('/api/auth/google/') || path === '/api/account/identities' || path.startsWith('/api/account/identities/')) {
+    return path;
+  }
+  return path.replace(/^\/api\//, '/api/v1/');
+}
+
+function normalizeRequestBody(path: string, method: string, body: any): any {
+  const upper = method.toUpperCase();
+  if (path === '/api/monitors' && upper === 'POST') {
+    return {
+      name: body.name,
+      url: body.url,
+      monitor_type: body.serviceType ?? body.monitor_type ?? 'website',
+      interval_seconds: body.intervalSec ?? body.interval_seconds ?? 60,
+      http_method: body.httpMethod ?? body.http_method ?? 'GET',
+      timeout_seconds: Math.max(1, Math.round((body.timeoutMs ?? 10000) / 1000)),
+      expected_status_code: body.expectedStatusMin ?? body.expected_status_code ?? 200,
+      enabled: body.enabled ?? true,
+      failure_threshold: body.failureThreshold ?? body.failure_threshold ?? 3,
+    };
+  }
+  const monitorMatch = path.match(/^\/api\/monitors\/([^/]+)$/);
+  if (monitorMatch && upper === 'PATCH') {
+    const out: any = {};
+    if (body.name !== undefined) out.name = body.name;
+    if (body.url !== undefined) out.url = body.url;
+    if (body.serviceType !== undefined || body.monitor_type !== undefined) out.monitor_type = body.serviceType ?? body.monitor_type;
+    if (body.intervalSec !== undefined || body.interval_seconds !== undefined) out.interval_seconds = body.intervalSec ?? body.interval_seconds;
+    if (body.httpMethod !== undefined || body.http_method !== undefined) out.http_method = body.httpMethod ?? body.http_method;
+    if (body.timeoutMs !== undefined || body.timeout_seconds !== undefined) out.timeout_seconds = Math.max(1, Math.round((body.timeoutMs ?? body.timeout_seconds * 1000) / 1000));
+    if (body.expectedStatusMin !== undefined || body.expected_status_code !== undefined) out.expected_status_code = body.expectedStatusMin ?? body.expected_status_code;
+    if (body.enabled !== undefined) out.enabled = body.enabled;
+    if (body.failureThreshold !== undefined || body.failure_threshold !== undefined) out.failure_threshold = body.failureThreshold ?? body.failure_threshold;
+    return out;
+  }
+  if (path === '/api/incidents' && false) return body;
+  const incidentMatch = path.match(/^\/api\/incidents\/([^/]+)$/);
+  if (incidentMatch && upper === 'PATCH' && body?.action) {
+    const state = body.action === 'acknowledge' ? 'resolving' : body.action === 'resolve' || body.action === 'dismiss' ? 'resolved' : body.state;
+    return { state };
+  }
+  if (path === '/api/deployments' && upper === 'POST') {
+    return {
+      application_name: body.appName ?? body.application_name,
+      environment: body.environment ?? 'production',
+      version: body.version,
+      commit_sha: body.commitSha ?? body.commit_sha,
+      result: body.result === 'failed' ? 'failure' : body.result ?? 'pending',
+      monitor_id: body.monitorId ?? body.monitor_id ?? null,
+    };
+  }
+  return body;
+}
+
+function normalizeResponse(path: string, method: string, data: any): any {
+  const upper = method.toUpperCase();
+  if (path === '/api/auth/register') return data; // handled specially
+  if (path === '/api/auth/login') return data; // handled specially
+  if (path === '/api/auth/me') return { user: mapUser(data) };
+  if (path === '/api/auth/logout') return {};
+  if (path === '/api/monitors' && upper === 'GET') return { monitors: (data.items || []).map(mapMonitor), total: data.total };
+  if (path === '/api/monitors' && upper === 'POST') return { monitor: mapMonitor(data) };
+  const monitorMatch = path.match(/^\/api\/monitors\/([^/]+)$/);
+  if (monitorMatch && (upper === 'GET' || upper === 'PATCH')) return mapMonitor(data);
+  if (monitorMatch && upper === 'DELETE') return {};
+  const checkRunMatch = path.match(/^\/api\/monitors\/([^/]+)\/check$/);
+  if (checkRunMatch && upper === 'POST') return { status: data.status ?? 'scheduled', monitor_id: String(data.monitor_id), scheduled_at: data.scheduled_at };
+  const checksMatch = path.match(/^\/api\/monitors\/([^/]+)\/checks$/);
+  if (checksMatch && upper === 'GET') return { checks: (data.items || []).map(mapCheck), total: data.total };
+  if (path === '/api/incidents' && upper === 'GET') return { incidents: (data.items || []).map(mapIncident), total: data.total };
+  const incidentMatch = path.match(/^\/api\/incidents\/([^/]+)$/);
+  if (incidentMatch && upper === 'GET') return mapIncident(data);
+  const incidentPatchMatch = path.match(/^\/api\/incidents\/([^/]+)$/);
+  if (incidentPatchMatch && upper === 'PATCH') return mapIncident(data);
+  if (path === '/api/deployments' && upper === 'GET') return { deployments: (data.items || []).map(mapDeployment), total: data.total };
+  if (path === '/api/deployments' && upper === 'POST') return mapDeployment(data);
+  const analyticsMatch = path.match(/^\/api\/analytics\/monitors\/([^/]+)\/uptime$/);
+  if (analyticsMatch && upper === 'GET') return data;
+  const statusMatch = path.match(/^\/api\/status\/(.+)$/);
+  if (statusMatch && upper === 'GET') return mapPublicStatus(data);
+  if (path === '/api/status' && upper === 'GET') return { pages: [] };
+  return data;
+}
+
+function isUnsupported(path: string): string | null {
+  if (path === '/api/dashboard') return 'Dashboard aggregate API';
+  if (path === '/api/notifications' || path.startsWith('/api/notifications/')) return 'Notifications API';
+  if (path.startsWith('/api/account')) return 'Account settings API';
+  if (path === '/api/status') return 'Status directory API';
+  if (path === '/api/monitors/validate-url') return 'Monitor URL validation API';
+  if (path === '/api/monitors/starter') return 'Starter monitor API';
+  if (path.startsWith('/api/auth/google')) return 'Google authentication API';
+  if (path === '/api/webhooks/github/sign-preview') return 'Webhook preview API';
+  return null;
+}
+
+export async function apiFetch<T>(path: string, options: RequestInit = {}): Promise<T> {
+  const unsupported = isUnsupported(path);
+  if (unsupported) {
+    throw new ApiError(`${unsupported} is not available until the FastAPI implementation is integrated in Stage 6.`, 501);
+  }
+
+  const method = (options.method || 'GET').toUpperCase();
+  const fastPath = normalizePath(path);
+
+  // Auth registration is a two-step FastAPI flow: create account, login, then load user.
+  if (path === '/api/auth/register' && method === 'POST') {
+    const body = options.body ? JSON.parse(String(options.body)) : {};
+    const registerResponse = await fetch(normalizePath('/api/auth/register'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: body.email, password: body.password }),
+    });
+    const registerData = await registerResponse.json().catch(() => null);
+    if (!registerResponse.ok) {
+      throw new ApiError(sanitizeResponseMessage(registerData, registerResponse.status), registerResponse.status, {
+        retryAfterSec: parseRetryAfterSeconds(registerResponse.headers.get('retry-after')),
+      });
+    }
+    const loginResponse = await fetch(normalizePath('/api/auth/login'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email: body.email, password: body.password }),
+    });
+    const loginData = await loginResponse.json().catch(() => null);
+    if (!loginResponse.ok) {
+      throw new ApiError(sanitizeResponseMessage(loginData, loginResponse.status), loginResponse.status, {
+        retryAfterSec: parseRetryAfterSeconds(loginResponse.headers.get('retry-after')),
+      });
+    }
+    const meResponse = await fetch(normalizePath('/api/auth/me'), {
+      headers: { Authorization: `Bearer ${loginData.access_token}` },
+    });
+    const meData = await meResponse.json().catch(() => null);
+    if (!meResponse.ok) {
+      throw new ApiError(sanitizeResponseMessage(meData, meResponse.status), meResponse.status);
+    }
+    setAccessToken(loginData.access_token);
+    return { token: loginData.access_token, user: mapUser(meData) } as T;
+  }
+
   const headers = new Headers(options.headers);
   if (options.body && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
@@ -68,22 +395,23 @@ export async function apiFetch<T>(
     headers.set('Authorization', `Bearer ${accessToken}`);
   }
 
+  const normalizedBody = options.body ? normalizeRequestBody(path, method, JSON.parse(String(options.body))) : undefined;
+
   let res: Response;
   try {
-    res = await fetch(path, {
+    res = await fetch(fastPath, {
       ...options,
+      method,
       headers,
+      body: normalizedBody === undefined ? undefined : JSON.stringify(normalizedBody),
     });
   } catch (err) {
-    // Allow explicit aborts to propagate unchanged
     if (err instanceof DOMException && err.name === 'AbortError') {
       throw err;
     }
     const isOffline = typeof navigator !== 'undefined' && !navigator.onLine;
     throw new ApiError(
-      isOffline
-        ? 'You appear to be offline. Check your connection and try again.'
-        : 'Unable to reach Loop right now. Please check your connection.',
+      isOffline ? 'You appear to be offline. Check your connection and try again.' : 'Unable to reach Loop right now. Please check your connection.',
       0,
       { isNetworkError: true }
     );
@@ -101,20 +429,34 @@ export async function apiFetch<T>(
     const retryAfterSec = parseRetryAfterSeconds(res.headers.get('retry-after'));
     const msg = sanitizeResponseMessage(data, res.status);
 
-    // Single-flight redirect guard so concurrent 401s never emit duplicate alerts.
-    if (
-      res.status === 401 &&
-      accessToken &&
-      !path.startsWith('/api/auth/') &&
-      !unauthorizedDispatched
-    ) {
+    if (res.status === 401 && accessToken && !path.startsWith('/api/auth/') && !unauthorizedDispatched) {
       unauthorizedDispatched = true;
       accessToken = null;
+      sessionStorage.removeItem('loop_access_token');
       onUnauthorizedHandler?.(msg);
     }
 
     throw new ApiError(msg, res.status, { retryAfterSec });
   }
 
-  return data as T;
+  if (path === '/api/auth/login') {
+    const loginData = data as { access_token: string; token_type: string };
+    const meResponse = await fetch(normalizePath('/api/auth/me'), {
+      headers: { Authorization: `Bearer ${loginData.access_token}` },
+    });
+    const meData = await meResponse.json().catch(() => null);
+    if (!meResponse.ok) {
+      throw new ApiError(sanitizeResponseMessage(meData, meResponse.status), meResponse.status);
+    }
+    setAccessToken(loginData.access_token);
+    return { token: loginData.access_token, user: mapUser(meData) } as T;
+  }
+
+  if (path === '/api/auth/logout') {
+    setAccessToken(null);
+    return {} as T;
+  }
+
+  const normalized = normalizeResponse(path, method, data);
+  return normalized as T;
 }

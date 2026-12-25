@@ -8,9 +8,9 @@
     "npm": ">=10.0.0"
   },
   "scripts": {
-    "dev": "tsx server.ts",
+    "dev": "vite",
     "build": "vite build",
-    "start": "tsx server.ts",
+    "start": "vite preview",
     "worker": "tsx server/worker-main.ts",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
