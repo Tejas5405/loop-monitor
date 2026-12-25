@@ -91,3 +91,14 @@ docker compose down
 ## License
 
 MIT License — see [LICENSE](LICENSE).
+
+## Consolidated Architecture
+
+Loop is being consolidated into one FastAPI-backed product:
+
+- Canonical backend: FastAPI, SQLModel, PostgreSQL 16, Alembic, and the Python monitoring worker from `backend/`.
+- Canonical frontend: React 19/Vite application at the repository root (`src/`).
+- Temporary Node/Express implementation remains in `server/` as a reference during migration.
+- The original FastAPI React frontend is preserved in `frontend-fastapi-source/`.
+- FastAPI source provenance and subsystem ownership are documented in `docs/CONSOLIDATION_SOURCE_MAP.md`.
+- Frontend/backend integration is documented in `docs/FRONTEND_ARCHITECTURE.md` and will be implemented in Stage 5.

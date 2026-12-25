@@ -64,3 +64,11 @@ These are reference copies and must not be activated as duplicate production con
 - Source A retains its existing license and project documentation.
 - Source B remains available through the original GitHub `main` branch and commit history.
 - No original commit history was invented for Source A.
+
+## Stage 4 frontend consolidation
+
+- Canonical frontend: React 19/Vite application at repository root (`src/`, `vite.config.ts`, `tsconfig.json`).
+- Fallback frontend: `frontend-fastapi-source/`.
+- Node/Express implementation remains in `server/` as a temporary reference.
+- Canonical TypeScript build excludes `frontend-fastapi-source/` and other preserved source directories.
+- Frontend/backend integration is intentionally deferred to Stage 5.
