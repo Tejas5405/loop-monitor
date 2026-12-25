@@ -17,7 +17,7 @@
     "lint": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
     "migrate": "tsx server/migrate.ts",
-    "test": "tsx --test server/ssrf.test.ts server/analytics.test.ts server/webhook.test.ts server/auth.test.ts server/google-auth.test.ts server/engine.test.ts server/config.test.ts server/security.test.ts src/utils/ux.test.ts",
+    "test": "tsx --test server/ssrf.test.ts server/analytics.test.ts server/webhook.test.ts server/auth.test.ts server/google-auth.test.ts server/engine.test.ts server/config.test.ts server/security.test.ts src/utils/ux.test.ts src/api/path-mapping.test.ts",
     "test:pg": "tsx --test server/postgres.integration.test.ts",
     "setup": "node scripts/setup.mjs",
     "doctor": "node scripts/doctor.mjs",

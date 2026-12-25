@@ -181,48 +181,52 @@ function mapUser(raw: any): any {
 }
 
 function mapPublicStatus(raw: any): any {
-  const status = raw.status === 'up' ? 'operational' : raw.status === 'down' ? 'major_outage' : 'degraded';
+  const services = (raw.services || []).map((service: any) => ({
+    id: String(service.id),
+    name: service.name,
+    serviceType: service.service_type,
+    status: service.status,
+    lastCheckedAt: toMs(service.last_checked_at),
+    avgLatency24hMs: service.avg_latency_24h_ms ?? null,
+    uptime24hPct: service.uptime_24h_pct ?? null,
+    uptime7dPct: service.uptime_7d_pct ?? null,
+    uptime30dPct: service.uptime_30d_pct ?? null,
+    availabilityBuckets: (service.availability_buckets || []).map((bucket: any) => ({
+      period: bucket.period,
+      checks: bucket.checks,
+      successful: bucket.successful,
+      uptimePercentage: bucket.uptime_percentage,
+    })),
+  }));
+  const serviceName = (monitorId: number | string) =>
+    services.find((service: any) => String(service.id) === String(monitorId))?.name ?? '';
+
   return {
-    slug: String(raw.monitor_id),
-    title: raw.name,
-    overallStatus: status,
-    updatedAt: toMs(raw.last_checked_at) ?? Date.now(),
-    services: [
-      {
-        id: String(raw.monitor_id),
-        name: raw.name,
-        serviceType: 'website',
-        status: raw.status === 'up' ? 'up' : raw.status === 'down' ? 'down' : 'degraded',
-        lastCheckedAt: toMs(raw.last_checked_at),
-        avgLatency24hMs: null,
-        uptime24hPct: null,
-        uptime7dPct: null,
-        uptime30dPct: null,
-        availabilityBuckets: [],
-      },
-    ],
-    activeIncidents: (raw.incidents || [])
-      .filter((item: any) => item.state !== 'resolved')
-      .map((item: any) => ({
-        id: String(item.id),
-        service_name: raw.name,
-        status: item.state,
-        title: item.title,
-        started_at: toMs(item.started_at) ?? Date.now(),
-      })),
-    incidentHistory: (raw.incidents || []).map((item: any) => ({
-      id: String(item.id),
-      service_name: raw.name,
-      status: item.state,
-      title: item.title,
-      started_at: toMs(item.started_at) ?? Date.now(),
-      resolved_at: toMs(item.resolved_at),
-      resolution_duration_sec: null,
+    slug: String(raw.slug),
+    title: raw.title,
+    overallStatus: raw.overall_status,
+    updatedAt: toMs(raw.updated_at) ?? Date.now(),
+    services,
+    activeIncidents: (raw.active_incidents || []).map((incident: any) => ({
+      id: String(incident.id),
+      service_name: serviceName(incident.monitor_id),
+      status: incident.state,
+      title: incident.title,
+      started_at: toMs(incident.started_at) ?? Date.now(),
+    })),
+    incidentHistory: (raw.incident_history || []).map((incident: any) => ({
+      id: String(incident.id),
+      service_name: serviceName(incident.monitor_id),
+      status: incident.state,
+      title: incident.title,
+      started_at: toMs(incident.started_at) ?? Date.now(),
+      resolved_at: toMs(incident.resolved_at),
+      resolution_duration_sec: incident.resolution_duration_seconds ?? null,
     })),
   };
 }
 
-function normalizePath(path: string): string {
+export function normalizePath(path: string): string {
   if (path.startsWith('/api/auth/google') || path === '/api/webhooks/github/sign-preview') {
     return path;
   }
@@ -231,13 +235,13 @@ function normalizePath(path: string): string {
   if (monitorMatch) {
     const id = monitorMatch[1];
     const suffix = monitorMatch[2];
-    if (suffix === 'check') return `/api/v1/${encodeURIComponent(id)}/run`;
-    if (suffix === 'checks') return `/api/v1/${encodeURIComponent(id)}/results`;
+    if (suffix === 'check') return `/api/v1/checks/${encodeURIComponent(id)}/run`;
+    if (suffix === 'checks') return `/api/v1/checks/${encodeURIComponent(id)}/results`;
     return `/api/v1/monitors/${encodeURIComponent(id)}`;
   }
 
   const analyticsMatch = path.match(/^\/api\/analytics\/monitors\/([^/]+)\/uptime$/);
-  if (analyticsMatch) return `/api/v1/${encodeURIComponent(analyticsMatch[1])}/uptime`;
+  if (analyticsMatch) return `/api/v1/analytics/${encodeURIComponent(analyticsMatch[1])}/uptime`;
 
   return path.replace(/^\/api\//, '/api/v1/');
 }
@@ -338,9 +342,9 @@ function normalizeResponse(path: string, method: string, data: any): any {
   const monitorMatch = path.match(/^\/api\/monitors\/([^/]+)$/);
   if (monitorMatch && (upper === 'GET' || upper === 'PATCH')) return mapMonitor(data);
   if (monitorMatch && upper === 'DELETE') return {};
-  const checkRunMatch = path.match(/^\/api\/monitors\/([^/]+)\/check$/);
+  const checkRunMatch = path.match(/^\/api\/checks\/([^/]+)\/run$/);
   if (checkRunMatch && upper === 'POST') return { status: data.status ?? 'scheduled', monitor_id: String(data.monitor_id), scheduled_at: data.scheduled_at };
-  const checksMatch = path.match(/^\/api\/monitors\/([^/]+)\/checks$/);
+  const checksMatch = path.match(/^\/api\/checks\/([^/]+)\/results$/);
   if (checksMatch && upper === 'GET') return { checks: (data.items || []).map(mapCheck), total: data.total };
   if (path === '/api/incidents' && upper === 'GET') return { incidents: (data.items || []).map(mapIncident), total: data.total };
   const incidentMatch = path.match(/^\/api\/incidents\/([^/]+)$/);
