@@ -435,9 +435,37 @@ class PublicStatusDirectory(BaseModel):
     total: int
 
 
-class PublicStatusPage(PublicStatus):
+class PublicStatusService(BaseModel):
+    id: int
+    name: str
+    service_type: str
+    status: str
+    last_checked_at: datetime | None = None
+    avg_latency_24h_ms: float | None = None
+    uptime_24h_pct: float | None = None
+    uptime_7d_pct: float | None = None
+    uptime_30d_pct: float | None = None
+    availability_buckets: list[AvailabilityBucket] = Field(default_factory=list)
+
+
+class PublicStatusIncidentDetail(BaseModel):
+    id: int
+    monitor_id: int
+    title: str
+    state: IncidentState
+    started_at: datetime
+    resolved_at: datetime | None = None
+    resolution_duration_seconds: float | None = None
+
+
+class PublicStatusPage(BaseModel):
     slug: str
     title: str
+    overall_status: str
+    updated_at: datetime
+    services: list[PublicStatusService]
+    active_incidents: list[PublicStatusIncidentDetail]
+    incident_history: list[PublicStatusIncidentDetail]
 
 
 class MonitorValidationRequest(BaseModel):

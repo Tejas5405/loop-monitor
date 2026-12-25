@@ -1,8 +1,8 @@
 """Stage 6 account, public status, monitor validation, starter, and incident tests."""
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
-from app.models.db import Incident
+from app.models.db import CheckResult, Incident
 from app.schemas import MonitorCreate, UserCreate
 from app.services import auth as auth_service
 from app.services.monitor import create_monitor
@@ -145,8 +145,61 @@ def test_public_status_by_slug_is_safe(client, session, test_user):
     assert data["slug"] == "test-user"
     assert "https://169.254.169.254" not in resp.text
     assert "internal" not in resp.text
-    assert data["incidents"][0]["title"] == "Example down"
-    assert data["incidents"][0]["state"] == "open"
+    assert data["active_incidents"][0]["title"] == "Example down"
+    assert data["active_incidents"][0]["state"] == "open"
+    assert data["services"][0]["id"] == monitor.id
+    assert data["services"][0]["name"] == monitor.name
+    assert data["services"][0]["uptime_24h_pct"] is None
+    assert len(data["services"][0]["availability_buckets"]) == 12
+    assert "url" not in data
+    assert "webhook_secret" not in data
+
+
+def test_public_status_includes_all_services_uptime_and_buckets(client, session, test_user):
+    test_user.status_page_enabled = True
+    test_user.status_page_slug = "full-status"
+    test_user.status_page_title = "Full Status"
+    session.add(test_user)
+
+    first = _make_monitor(session, test_user, name="First", public=True)
+    second = _make_monitor(session, test_user, name="Second", public=True)
+    now = datetime.now(UTC)
+    session.add(
+        CheckResult(
+            monitor_id=first.id,
+            status_code=200,
+            latency_ms=120,
+            success=1,
+            checked_at=now - timedelta(minutes=5),
+        )
+    )
+    session.add(
+        CheckResult(
+            monitor_id=second.id,
+            status_code=500,
+            latency_ms=None,
+            success=0,
+            error_message="boom",
+            checked_at=now - timedelta(minutes=6),
+        )
+    )
+    session.commit()
+
+    resp = client.get("/api/v1/status/full-status")
+    assert resp.status_code == 200, resp.text
+    data = resp.json()
+    assert [service["id"] for service in data["services"]] == [first.id, second.id]
+    first_service = next(service for service in data["services"] if service["id"] == first.id)
+    second_service = next(service for service in data["services"] if service["id"] == second.id)
+    assert first_service["uptime_24h_pct"] == 100.0
+    assert first_service["avg_latency_24h_ms"] == 120.0
+    assert second_service["uptime_24h_pct"] == 0.0
+    assert second_service["avg_latency_24h_ms"] is None
+    assert all(len(service["availability_buckets"]) == 12 for service in data["services"])
+    assert data["overall_status"] == "degraded"
+    assert "url" not in data
+    assert "webhook_secret" not in data
+    assert "169.254.169.254" not in resp.text
 
 
 def test_public_status_disabled_slug_404(client, session):
