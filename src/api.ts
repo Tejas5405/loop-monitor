@@ -469,6 +469,7 @@ function normalizeResponse(path: string, method: string, data: any): any {
 function isUnsupported(path: string): string | null {
   if (path.startsWith('/api/auth/google')) return 'Google authentication API';
   if (path === '/api/webhooks/github/sign-preview') return 'Webhook preview API';
+  if (path === '/api/account/identities/google') return 'Google identity linking API';
   return null;
 }
 

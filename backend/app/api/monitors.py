@@ -4,6 +4,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 from sqlmodel import func, select
 
 from app.api.deps import CurrentUser
+from app.core.config import settings
 from app.core.database import SessionDep
 from app.core.ssrf import SSRFError, validate_url_for_monitoring
 from app.models.db import Monitor
@@ -94,7 +95,7 @@ def validate_monitor_url(payload: MonitorValidationRequest, current_user: Curren
 @router.post("/starter", response_model=StarterMonitorResponse, status_code=status.HTTP_201_CREATED)
 def create_starter_monitors(current_user: CurrentUser, session: SessionDep):
     existing_count = session.exec(select(func.count(Monitor.id)).where(Monitor.user_id == current_user.id)).one()
-    quota = 10
+    quota = settings.max_monitors_per_user
     if existing_count >= quota:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Monitor quota reached")
     targets = [
