@@ -1,10 +1,21 @@
 """Monitor CRUD routes."""
 
 from fastapi import APIRouter, HTTPException, Query, status
+from sqlmodel import func, select
 
 from app.api.deps import CurrentUser
 from app.core.database import SessionDep
-from app.schemas import MonitorCreate, MonitorList, MonitorRead, MonitorUpdate
+from app.core.ssrf import SSRFError, validate_url_for_monitoring
+from app.models.db import Monitor
+from app.schemas import (
+    MonitorCreate,
+    MonitorList,
+    MonitorRead,
+    MonitorUpdate,
+    MonitorValidationRequest,
+    MonitorValidationResponse,
+    StarterMonitorResponse,
+)
 from app.services import monitor as monitor_service
 
 router = APIRouter(prefix="/monitors", tags=["monitors"])
@@ -69,3 +80,47 @@ def delete_monitor(monitor_id: int, current_user: CurrentUser, session: SessionD
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not enough permissions")
     monitor_service.delete_monitor(session, monitor)
     return None
+
+
+@router.post("/validate-url", response_model=MonitorValidationResponse, tags=["monitors"])
+def validate_monitor_url(payload: MonitorValidationRequest, current_user: CurrentUser):
+    try:
+        normalized = validate_url_for_monitoring(str(payload.url))
+    except SSRFError as exc:
+        return MonitorValidationResponse(valid=False, reason=str(exc))
+    return MonitorValidationResponse(valid=True, normalized_url=normalized)
+
+
+@router.post("/starter", response_model=StarterMonitorResponse, status_code=status.HTTP_201_CREATED)
+def create_starter_monitors(current_user: CurrentUser, session: SessionDep):
+    existing_count = session.exec(select(func.count(Monitor.id)).where(Monitor.user_id == current_user.id)).one()
+    quota = 10
+    if existing_count >= quota:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Monitor quota reached")
+    targets = [
+        ("Example Website", "https://example.com", "website"),
+        ("Example API", "https://example.com", "api"),
+    ]
+    created_ids: list[int] = []
+    for name, url, monitor_type in targets:
+        if existing_count + len(created_ids) >= quota:
+            break
+        try:
+            validate_url_for_monitoring(url)
+        except SSRFError:
+            continue
+        monitor = monitor_service.create_monitor(
+            session,
+            current_user.id,
+            MonitorCreate(
+                name=name,
+                url=url,
+                monitor_type=monitor_type,
+                interval_seconds=300,
+                http_method="GET",
+                timeout_seconds=10,
+                expected_status_code=200,
+            ),
+        )
+        created_ids.append(monitor.id)
+    return StarterMonitorResponse(created=len(created_ids), monitor_ids=created_ids)

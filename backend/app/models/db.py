@@ -41,6 +41,10 @@ class User(SQLModel, table=True):
     email: str = Field(sa_column=Column(String(255), unique=True, nullable=False))
     hashed_password: str = Field(sa_column=Column(String(255), nullable=False))
     full_name: str | None = Field(default=None, sa_column=Column(String(255)))
+    status_page_slug: str | None = Field(default=None, sa_column=Column(String(100), unique=True, nullable=True))
+    status_page_title: str | None = Field(default=None, sa_column=Column(String(255), nullable=True))
+    status_page_enabled: bool = Field(default=False)
+    webhook_secret: str | None = Field(default=None, sa_column=Column(String(255), nullable=True))
     is_active: bool = Field(default=True)
     is_verified: bool = Field(default=False)
     role: str = Field(default="user", sa_column=Column(String(50), nullable=False))
@@ -75,6 +79,7 @@ class Monitor(SQLModel, table=True):
     timeout_seconds: int = Field(default=10, sa_column=Column(Integer, nullable=False))
     expected_status_code: int = Field(default=200, sa_column=Column(Integer, nullable=False))
     enabled: bool = Field(default=True)
+    is_public: bool = Field(default=False)
     consecutive_failures: int = Field(default=0, sa_column=Column(Integer, nullable=False, default=0))
     failure_threshold: int = Field(default=3, sa_column=Column(Integer, nullable=False))
     next_check_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True)))
@@ -135,6 +140,8 @@ class Incident(SQLModel, table=True):
         sa_column=Column(DateTime(timezone=True), nullable=False),
     )
     resolved_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    acknowledged_at: datetime | None = Field(default=None, sa_column=Column(DateTime(timezone=True), nullable=True))
+    resolution_note: str | None = Field(default=None, sa_column=Column(Text, nullable=True))
     resolution_duration_seconds: float | None = Field(default=None, sa_column=Column(Float, nullable=True))
     created_at: datetime = Field(
         default_factory=lambda: datetime.now(UTC),

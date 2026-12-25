@@ -42,6 +42,7 @@ def create_monitor(session: Session, user_id: int, monitor_in: MonitorCreate) ->
         timeout_seconds=monitor_in.timeout_seconds,
         expected_status_code=monitor_in.expected_status_code,
         enabled=monitor_in.enabled,
+        is_public=monitor_in.is_public,
         failure_threshold=monitor_in.failure_threshold,
         next_check_at=compute_next_check_at(monitor_in, now),
         current_status="unknown",

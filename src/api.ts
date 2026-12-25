@@ -100,7 +100,7 @@ function mapMonitor(raw: any): any {
     expectedStatusMax: Number(raw.expected_status_code ?? 200),
     failureThreshold: Number(raw.failure_threshold ?? 3),
     enabled: Boolean(raw.enabled),
-    isPublic: false,
+    isPublic: Boolean(raw.is_public),
     currentStatus: raw.current_status === 'up' ? 'up' : raw.current_status === 'down' ? 'down' : raw.current_status === 'degraded' ? 'degraded' : 'pending',
     consecutiveFailures: Number(raw.consecutive_failures ?? 0),
     lastCheckedAt: toMs(raw.last_checked_at),
@@ -125,10 +125,10 @@ function mapIncident(raw: any): any {
     summary: raw.description || raw.title,
     trigger_failures: Number(raw.failure_count ?? 0),
     started_at: toMs(raw.started_at) ?? Date.now(),
-    acknowledged_at: null,
+    acknowledged_at: toMs(raw.acknowledged_at),
     resolved_at: toMs(raw.resolved_at),
     resolution_duration_sec: raw.resolution_duration_seconds ?? null,
-    resolution_note: null,
+    resolution_note: raw.resolution_note ?? null,
   };
 }
 
@@ -223,12 +223,10 @@ function mapPublicStatus(raw: any): any {
 }
 
 function normalizePath(path: string): string {
-  if (path === '/api/auth/me') return '/api/v1/auth/me';
-  if (path === '/api/auth/register') return '/api/v1/auth/register';
-  if (path === '/api/auth/login') return '/api/v1/auth/login';
-  if (path === '/api/auth/logout') return '/api/v1/auth/logout';
-  if (path === '/api/monitors') return '/api/v1/monitors';
-  if (path === '/api/monitors/validate-url' || path === '/api/monitors/starter') return path;
+  if (path.startsWith('/api/auth/google') || path === '/api/webhooks/github/sign-preview') {
+    return path;
+  }
+
   const monitorMatch = path.match(/^\/api\/monitors\/([^/]+)(?:\/(check|checks))?$/);
   if (monitorMatch) {
     const id = monitorMatch[1];
@@ -237,18 +235,10 @@ function normalizePath(path: string): string {
     if (suffix === 'checks') return `/api/v1/${encodeURIComponent(id)}/results`;
     return `/api/v1/monitors/${encodeURIComponent(id)}`;
   }
-  if (path === '/api/incidents') return '/api/v1/incidents';
-  const incidentMatch = path.match(/^\/api\/incidents\/([^/]+)$/);
-  if (incidentMatch) return `/api/v1/incidents/${encodeURIComponent(incidentMatch[1])}`;
-  if (path === '/api/deployments') return '/api/v1/deployments';
+
   const analyticsMatch = path.match(/^\/api\/analytics\/monitors\/([^/]+)\/uptime$/);
   if (analyticsMatch) return `/api/v1/${encodeURIComponent(analyticsMatch[1])}/uptime`;
-  if (path === '/api/status') return '/api/v1/status';
-  const statusMatch = path.match(/^\/api\/status\/(.+)$/);
-  if (statusMatch) return `/api/v1/deployments/status/${encodeURIComponent(statusMatch[1])}`;
-  if (path === '/api/dashboard' || path === '/api/notifications' || path.startsWith('/api/account') || path.startsWith('/api/notifications/') || path === '/api/auth/google' || path === '/api/auth/google/config' || path.startsWith('/api/auth/google/') || path === '/api/account/identities' || path.startsWith('/api/account/identities/')) {
-    return path;
-  }
+
   return path.replace(/^\/api\//, '/api/v1/');
 }
 
@@ -264,6 +254,7 @@ function normalizeRequestBody(path: string, method: string, body: any): any {
       timeout_seconds: Math.max(1, Math.round((body.timeoutMs ?? 10000) / 1000)),
       expected_status_code: body.expectedStatusMin ?? body.expected_status_code ?? 200,
       enabled: body.enabled ?? true,
+      is_public: Boolean(body.isPublic ?? body.is_public ?? false),
       failure_threshold: body.failureThreshold ?? body.failure_threshold ?? 3,
     };
   }
@@ -279,13 +270,16 @@ function normalizeRequestBody(path: string, method: string, body: any): any {
     if (body.expectedStatusMin !== undefined || body.expected_status_code !== undefined) out.expected_status_code = body.expectedStatusMin ?? body.expected_status_code;
     if (body.enabled !== undefined) out.enabled = body.enabled;
     if (body.failureThreshold !== undefined || body.failure_threshold !== undefined) out.failure_threshold = body.failureThreshold ?? body.failure_threshold;
+    if (body.isPublic !== undefined || body.is_public !== undefined) out.is_public = Boolean(body.isPublic ?? body.is_public);
     return out;
   }
   if (path === '/api/incidents' && false) return body;
   const incidentMatch = path.match(/^\/api\/incidents\/([^/]+)$/);
-  if (incidentMatch && upper === 'PATCH' && body?.action) {
-    const state = body.action === 'acknowledge' ? 'resolving' : body.action === 'resolve' || body.action === 'dismiss' ? 'resolved' : body.state;
-    return { state };
+  if (incidentMatch && upper === 'PATCH') {
+    const state = body?.action === 'acknowledge' ? 'resolving' : body?.action === 'resolve' || body?.action === 'dismiss' ? 'resolved' : body?.state;
+    const out: any = { state };
+    if (body?.note !== undefined) out.note = body.note;
+    return out;
   }
   if (path === '/api/deployments' && upper === 'POST') {
     return {
@@ -298,6 +292,39 @@ function normalizeRequestBody(path: string, method: string, body: any): any {
     };
   }
   return body;
+}
+
+function mapNotification(raw: any): any {
+  return {
+    id: String(raw.id),
+    user_id: '',
+    monitor_id: raw.monitor_id === null || raw.monitor_id === undefined ? null : String(raw.monitor_id),
+    monitor_name: null,
+    incident_id: raw.incident_id === null || raw.incident_id === undefined ? null : String(raw.incident_id),
+    event_type: 'test_alert',
+    recipient_email: raw.recipient,
+    subject: raw.subject,
+    body: raw.subject,
+    delivery_status: raw.status === 'sent' ? 'sent' : raw.status === 'failed' ? 'failed' : 'logged_dev',
+    attempts: Number(raw.attempts ?? 0),
+    error_message: raw.error_message ?? null,
+    created_at: toMs(raw.created_at),
+    last_attempt_at: toMs(raw.last_attempt_at),
+  };
+}
+
+function mapAccount(raw: any): any {
+  return {
+    id: String(raw.id),
+    email: raw.email,
+    fullName: raw.full_name || raw.email,
+    role: raw.role ?? 'user',
+    statusPageSlug: raw.status_page_slug ?? null,
+    statusPageTitle: raw.status_page_title ?? null,
+    statusPageEnabled: Boolean(raw.status_page_enabled),
+    hasWebhookSecret: Boolean(raw.has_webhook_secret),
+    createdAt: toMs(raw.created_at),
+  };
 }
 
 function normalizeResponse(path: string, method: string, data: any): any {
@@ -324,19 +351,122 @@ function normalizeResponse(path: string, method: string, data: any): any {
   if (path === '/api/deployments' && upper === 'POST') return mapDeployment(data);
   const analyticsMatch = path.match(/^\/api\/analytics\/monitors\/([^/]+)\/uptime$/);
   if (analyticsMatch && upper === 'GET') return data;
+  if (path === '/api/dashboard' && upper === 'GET') {
+    const worker = data.worker || {};
+    return {
+      monitorsCount: data.monitors?.total ?? 0,
+      monitorsQuota: typeof worker.monitor_quota === 'number' ? worker.monitor_quota : 0,
+      statusBreakdown: {
+        up: data.monitors?.up ?? 0,
+        degraded: data.monitors?.degraded ?? 0,
+        down: data.monitors?.down ?? 0,
+        pending: data.monitors?.pending ?? 0,
+        paused: 0,
+      },
+      stats24h: {
+        windowHours: 24,
+        uptimePct: data.stats?.uptime_24h ?? null,
+        totalChecks: data.stats?.total_checks_24h ?? 0,
+        successfulChecks: data.stats?.successful_checks_24h ?? 0,
+        failedChecks: data.stats?.failed_checks_24h ?? 0,
+        avgLatencyMs: data.stats?.avg_latency_ms ?? null,
+        minLatencyMs: data.stats?.min_latency_ms ?? null,
+        maxLatencyMs: data.stats?.max_latency_ms ?? null,
+        p95LatencyMs: data.stats?.p95_latency_ms ?? null,
+      },
+      stats7d: {
+        windowHours: 168,
+        uptimePct: data.stats?.uptime_7d ?? null,
+        totalChecks: 0,
+        successfulChecks: 0,
+        failedChecks: 0,
+        avgLatencyMs: null,
+        minLatencyMs: null,
+        maxLatencyMs: null,
+        p95LatencyMs: null,
+      },
+      stats30d: {
+        windowHours: 720,
+        uptimePct: data.stats?.uptime_30d ?? null,
+        totalChecks: 0,
+        successfulChecks: 0,
+        failedChecks: 0,
+        avgLatencyMs: null,
+        minLatencyMs: null,
+        maxLatencyMs: null,
+        p95LatencyMs: null,
+      },
+      latencyBuckets: data.availability_buckets || [],
+      monitors: (data.monitors?.items || []).map(mapMonitor),
+      activeIncidentsCount: (data.recent_incidents || []).filter((i: any) => i.state !== 'resolved').length,
+      recentIncidents: (data.recent_incidents || []).map(mapIncident),
+      recentDeployments: (data.recent_deployments || []).map(mapDeployment),
+      worker: {
+        mode: 'external',
+        running: Boolean(worker.running),
+        queueProvider: 'worker_leases',
+        lastRunAt: worker.last_seen_at ? toMs(String(worker.last_seen_at)) : null,
+        lastCycleMs: 0,
+      },
+      smtpConfigured: Boolean(data.smtp_configured),
+    };
+  }
+
+  if (path === '/api/notifications/test' && upper === 'POST') {
+    return { notification: mapNotification(data.notification) };
+  }
+  if (path === '/api/notifications' && upper === 'GET') {
+    return {
+      notifications: (data.items || []).map((n: any) => ({
+        ...mapNotification(n),
+        event_type: n.channel === 'email' ? 'test_alert' : 'service_down',
+        recipient_email: n.recipient,
+        delivery_status: n.status === 'sent' ? 'sent' : n.status === 'failed' ? 'failed' : 'logged_dev',
+        created_at: toMs(n.created_at),
+        last_attempt_at: toMs(n.last_attempt_at),
+      })),
+      total: data.total,
+      smtpConfigured: Boolean(data.smtp_configured),
+    };
+  }
+
+  const accountMatch = path.match(/^\/api\/account$/);
+  if (accountMatch && (upper === 'GET' || upper === 'PATCH')) {
+    return { user: mapAccount(data) };
+  }
+  if (path === '/api/account/password' && upper === 'POST') {
+    return {};
+  }
+  if (path === '/api/account/rotate-webhook-secret' && upper === 'POST') {
+    return { webhook_secret: data.webhook_secret };
+  }
+  if (path === '/api/account/identities' && upper === 'GET') {
+    return { has_password: true, identities: [] };
+  }
+
+  if (path === '/api/monitors/validate-url' && upper === 'POST') {
+    return { valid: Boolean(data.valid), reason: data.reason ?? null, normalizedUrl: data.normalized_url ?? null };
+  }
+  if (path === '/api/monitors/starter' && upper === 'POST') {
+    return { created: Number(data.created ?? 0), monitorIds: (data.monitor_ids || []).map(String) };
+  }
+
+  if (path === '/api/status' && upper === 'GET') {
+    return {
+      pages: (data.items || []).map((entry: any) => ({
+        slug: entry.slug,
+        title: entry.title,
+        public_services_count: entry.monitor_count,
+      })),
+    };
+  }
+
   const statusMatch = path.match(/^\/api\/status\/(.+)$/);
   if (statusMatch && upper === 'GET') return mapPublicStatus(data);
-  if (path === '/api/status' && upper === 'GET') return { pages: [] };
   return data;
 }
 
 function isUnsupported(path: string): string | null {
-  if (path === '/api/dashboard') return 'Dashboard aggregate API';
-  if (path === '/api/notifications' || path.startsWith('/api/notifications/')) return 'Notifications API';
-  if (path.startsWith('/api/account')) return 'Account settings API';
-  if (path === '/api/status') return 'Status directory API';
-  if (path === '/api/monitors/validate-url') return 'Monitor URL validation API';
-  if (path === '/api/monitors/starter') return 'Starter monitor API';
   if (path.startsWith('/api/auth/google')) return 'Google authentication API';
   if (path === '/api/webhooks/github/sign-preview') return 'Webhook preview API';
   return null;

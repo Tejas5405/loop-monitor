@@ -7,7 +7,19 @@ from fastapi import FastAPI, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
 
-from app.api import analytics, auth, checks, deployments, incidents, monitors, webhooks
+from app.api import (
+    account,
+    analytics,
+    auth,
+    checks,
+    dashboard,
+    deployments,
+    incidents,
+    monitors,
+    notifications,
+    status,
+    webhooks,
+)
 from app.core.config import settings
 from app.core.metrics import CONTENT_TYPE, metrics_page
 from app.core.rate_limit import RateLimitMiddleware, rate_limit_cleanup_loop
@@ -47,8 +59,12 @@ if settings.trusted_host_list:
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_host_list)
 
 app.include_router(auth.router, prefix="/api/v1/auth")
+app.include_router(account.router, prefix="/api/v1")
 app.include_router(monitors.router, prefix="/api/v1")
+app.include_router(status.router, prefix="/api/v1")
+app.include_router(notifications.router, prefix="/api/v1")
 app.include_router(checks.router, prefix="/api/v1")
+app.include_router(dashboard.router, prefix="/api/v1")
 app.include_router(incidents.router, prefix="/api/v1")
 app.include_router(analytics.router, prefix="/api/v1")
 app.include_router(deployments.router, prefix="/api/v1")

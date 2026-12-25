@@ -72,6 +72,7 @@ class MonitorBase(BaseModel):
     timeout_seconds: int = Field(default=10, ge=1, le=120)
     expected_status_code: int = Field(default=200, ge=100, le=599)
     enabled: bool = True
+    is_public: bool = False
     failure_threshold: int = Field(default=3, ge=1, le=20)
 
     @field_validator("url")
@@ -100,6 +101,7 @@ class MonitorUpdate(BaseModel):
     timeout_seconds: int | None = Field(default=None, ge=1, le=120)
     expected_status_code: int | None = Field(default=None, ge=100, le=599)
     enabled: bool | None = None
+    is_public: bool | None = None
     failure_threshold: int | None = Field(default=None, ge=1, le=20)
 
 
@@ -107,6 +109,7 @@ class MonitorRead(MonitorBase):
     id: int
     user_id: int
     consecutive_failures: int
+    is_public: bool = False
     next_check_at: datetime | None = None
     current_status: str
     last_checked_at: datetime | None = None
@@ -161,6 +164,8 @@ class IncidentRead(IncidentBase):
     failure_count: int
     started_at: datetime
     resolved_at: datetime | None = None
+    acknowledged_at: datetime | None = None
+    resolution_note: str | None = None
     resolution_duration_seconds: float | None = None
     created_at: datetime
     updated_at: datetime
@@ -190,6 +195,8 @@ class NotificationRead(BaseModel):
     status: str
     sent_at: datetime | None = None
     error_message: str | None = None
+    attempts: int = 0
+    last_attempt_at: datetime | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -267,3 +274,171 @@ class LatencyPoint(BaseModel):
 class AnalyticsRead(BaseModel):
     uptime: UptimeStats
     latency_history: list[LatencyPoint]
+
+
+# ---------- Dashboard ----------
+
+
+class AvailabilityBucket(BaseModel):
+    period: str
+    checks: int
+    successful: int
+    uptime_percentage: float
+
+
+class DashboardMonitorSummary(BaseModel):
+    total: int
+    up: int
+    degraded: int
+    down: int
+    pending: int
+
+
+class DashboardStats(BaseModel):
+    uptime_24h: float
+    uptime_7d: float
+    uptime_30d: float
+    avg_latency_ms: float | None = None
+    min_latency_ms: float | None = None
+    max_latency_ms: float | None = None
+    p95_latency_ms: float | None = None
+    total_checks_24h: int = 0
+    successful_checks_24h: int = 0
+    failed_checks_24h: int = 0
+
+
+class DashboardIncidentSummary(BaseModel):
+    id: int
+    monitor_id: int
+    title: str
+    state: IncidentState
+    started_at: datetime
+    resolved_at: datetime | None = None
+
+
+class DashboardDeploymentSummary(BaseModel):
+    id: int
+    application_name: str
+    environment: str
+    version: str
+    result: DeploymentResult
+    deployed_at: datetime
+
+
+class DashboardResponse(BaseModel):
+    monitors: DashboardMonitorSummary
+    stats: DashboardStats
+    latency_history: list[LatencyPoint] = Field(default_factory=list)
+    availability_buckets: list[AvailabilityBucket] = Field(default_factory=list)
+    recent_incidents: list[DashboardIncidentSummary] = Field(default_factory=list)
+    recent_deployments: list[DashboardDeploymentSummary] = Field(default_factory=list)
+    worker: dict = Field(default_factory=dict)
+    smtp_configured: bool = False
+
+
+# ---------- Account ----------
+
+
+class AccountRead(BaseModel):
+    id: int
+    email: str
+    full_name: str | None = None
+    role: str
+    status_page_slug: str | None = None
+    status_page_title: str | None = None
+    status_page_enabled: bool = False
+    has_webhook_secret: bool = False
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class AccountUpdate(BaseModel):
+    full_name: str | None = None
+    status_page_slug: str | None = Field(default=None, min_length=3, max_length=100)
+    status_page_title: str | None = Field(default=None, max_length=255)
+    status_page_enabled: bool | None = None
+
+
+class PasswordChange(BaseModel):
+    current_password: str
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class WebhookSecretRead(BaseModel):
+    webhook_secret: str
+
+
+class LinkedIdentityRead(BaseModel):
+    provider: str
+    provider_email: str | None = None
+
+
+class ConnectedAccountsRead(BaseModel):
+    has_password: bool = True
+    identities: list[LinkedIdentityRead] = Field(default_factory=list)
+
+
+# ---------- Notifications ----------
+
+
+class NotificationList(BaseModel):
+    items: list[NotificationRead]
+    total: int
+    smtp_configured: bool = False
+
+
+class NotificationTestResponse(BaseModel):
+    notification: NotificationRead
+    delivery_status: str
+
+
+class NotificationRetryResponse(BaseModel):
+    notification: NotificationRead
+
+
+# ---------- Incident actions ----------
+
+
+class IncidentActionUpdate(BaseModel):
+    action: str | None = None
+    state: IncidentState | None = None
+    note: str | None = None
+
+
+# ---------- Monitor validation ----------
+
+
+class MonitorValidationResponse(BaseModel):
+    valid: bool
+    reason: str | None = None
+    normalized_url: str | None = None
+
+
+class StarterMonitorResponse(BaseModel):
+    created: int
+    monitor_ids: list[int] = Field(default_factory=list)
+
+
+# ---------- Public status directory ----------
+
+
+class PublicStatusDirectoryEntry(BaseModel):
+    slug: str
+    title: str
+    owner_name: str | None = None
+    monitor_count: int
+
+
+class PublicStatusDirectory(BaseModel):
+    items: list[PublicStatusDirectoryEntry]
+    total: int
+
+
+class PublicStatusPage(PublicStatus):
+    slug: str
+    title: str
+
+
+class MonitorValidationRequest(BaseModel):
+    url: str
