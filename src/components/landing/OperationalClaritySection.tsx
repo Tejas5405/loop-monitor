@@ -1,232 +1,291 @@
 import React, { useState } from 'react';
-import { ArrowRight, CheckCircle2 } from 'lucide-react';
+import {
+  Activity,
+  ArrowRight,
+  Check,
+  GitCommitHorizontal,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
 import { cn } from '../ui';
 
-interface ComparisonScenario {
+interface ClarityWorkflow {
   id: string;
-  index: string;
   label: string;
-  gapTitle: string;
-  gapDetail: string;
-  clarityTitle: string;
-  clarityDetail: string;
-  mechanism: string;
-  traceSteps: Array<{ step: string; detail: string }>;
+  headline: string;
+  icon: React.ElementType;
+  withoutLoop: string;
+  withLoop: string;
+  traceTitle: string;
+  traceBadge: string;
+  events: Array<{
+    step: string;
+    detail: string;
+    result: string;
+    ok: boolean;
+  }>;
 }
 
-const SCENARIOS: ComparisonScenario[] = [
+const WORKFLOWS: ClarityWorkflow[] = [
   {
     id: 'probing',
-    index: '01',
-    label: 'Probe reliability',
-    gapTitle: 'Silent failures from DNS drift, expired TLS, or upstream timeouts',
-    gapDetail:
-      'Ad-hoc cron jobs and manual curl checks run from shared hosts, miss intermittent TLS errors, or expose internal endpoints.',
-    clarityTitle: 'Dedicated scheduled checks with public-destination protection',
-    clarityDetail:
-      'Background monitoring runs scheduled GET and HEAD checks every 30s–3600s, validating public targets across every redirect.',
-    mechanism: 'Background monitoring service · Public target check',
-    traceSteps: [
-      { step: 'Claim schedule', detail: 'Coordinated scheduling prevents duplicate checks across restarts' },
-      { step: 'Validate target', detail: 'Blocks private, loopback, and restricted network addresses' },
-      { step: 'Record check', detail: 'Saves HTTP status code, latency, and outcome history' },
+    label: 'Scheduled endpoint checks',
+    headline: 'Verify public endpoints on exact schedules',
+    icon: ShieldCheck,
+    withoutLoop: 'Ad-hoc scripts silently fail on DNS drift, expired TLS, or private redirects.',
+    withLoop: 'Dedicated GET & HEAD probes run every 30s–3600s and validate every redirect hop.',
+    traceTitle: 'Live probe execution',
+    traceBadge: 'Public target guard active',
+    events: [
+      {
+        step: 'Claim 60s schedule window',
+        detail: 'Coordinated scheduling avoids duplicate checks',
+        result: '00 ms',
+        ok: true,
+      },
+      {
+        step: 'Verify destination IP & redirects',
+        detail: 'Blocks private, loopback, and local targets',
+        result: 'Verified',
+        ok: true,
+      },
+      {
+        step: 'Record check outcome & timing',
+        detail: 'Stores HTTP status and exact response latency',
+        result: '200 OK · 114 ms',
+        ok: true,
+      },
     ],
   },
   {
     id: 'dedup',
-    index: '02',
     label: 'Incident deduplication',
-    gapTitle: 'Flapping endpoints trigger noisy alert storms and duplicate tickets',
-    gapDetail:
-      'Single-packet drops send repeated emails for the same outage without tracking exact start time or duration.',
-    clarityTitle: 'Consecutive failure thresholds with automatic deduplication',
-    clarityDetail:
-      'Monitors only open one incident after 1–10 consecutive failures, log exact duration, and close automatically on recovery.',
-    mechanism: '1–10 failure threshold · Single open incident rule',
-    traceSteps: [
-      { step: 'Count streak', detail: 'Single transient blips stay isolated without paging' },
-      { step: 'Open once', detail: 'Duplicate-prevention rules keep one open incident per monitor' },
-      { step: 'Auto-resolve', detail: 'Recovery closes the incident and sends a recovery alert' },
+    headline: 'End alert fatigue on flaky connections',
+    icon: Activity,
+    withoutLoop: 'Single-packet blips trigger repeated alert emails and messy duplicate incidents.',
+    withLoop: 'Configurable 1–10 failure thresholds open one tracked incident and auto-close on recovery.',
+    traceTitle: 'Deduplication rule trace',
+    traceBadge: 'Threshold: 3 checks',
+    events: [
+      {
+        step: 'Check #1 timed out',
+        detail: 'Transient blip buffered without paging',
+        result: '1 / 3',
+        ok: false,
+      },
+      {
+        step: 'Checks #2 & #3 failed',
+        detail: 'Threshold reached — single incident opened',
+        result: 'Alert sent',
+        ok: false,
+      },
+      {
+        step: 'Next check returned HTTP 200',
+        detail: 'Incident auto-resolved and recovery email sent',
+        result: 'Resolved',
+        ok: true,
+      },
     ],
   },
   {
     id: 'correlation',
-    index: '03',
-    label: 'Release context',
-    gapTitle: 'Release history, check logs, and public status live in disconnected tools',
-    gapDetail:
-      'Engineers switch between CI logs, uptime spreadsheets, and status pages during live outages.',
-    clarityTitle: 'Signed release webhooks alongside latency and incident timelines',
-    clarityDetail:
-      'Verifies cryptographically signed release events with replay protection directly in the same workspace timeline.',
-    mechanism: 'Signed deployment webhook · Replay guard',
-    traceSteps: [
-      { step: 'Verify signature', detail: 'Validates the release signature and delivery uniqueness' },
-      { step: 'Store release', detail: 'Records commit SHA, environment, and release timestamp' },
-      { step: 'Correlate view', detail: 'Surfaces deployment markers alongside p95 spikes' },
+    label: 'Release correlation',
+    headline: 'Connect latency spikes straight to deploys',
+    icon: GitCommitHorizontal,
+    withoutLoop: 'Release logs live in CI while outage alerts live separately, slowing root-cause triage.',
+    withLoop: 'Signed release webhooks verify delivery signatures and appear on your latency chart.',
+    traceTitle: 'Deployment timeline sync',
+    traceBadge: 'Signed webhook',
+    events: [
+      {
+        step: 'Verify webhook signature & timestamp',
+        detail: 'Rejects expired replays and duplicate deliveries',
+        result: 'Verified',
+        ok: true,
+      },
+      {
+        step: 'Attach release v2.4.1 to service',
+        detail: 'Links commit, branch, and environment metadata',
+        result: 'main · 9f3c2a1',
+        ok: true,
+      },
+      {
+        step: 'Correlate with latency baseline',
+        detail: 'Shows p95 shift directly beside rollout time',
+        result: '118 ms → 286 ms',
+        ok: true,
+      },
     ],
   },
   {
     id: 'honest-math',
-    index: '04',
-    label: 'Availability math',
-    gapTitle: 'Missing check intervals smoothed into misleading 100% uptime averages',
-    gapDetail:
-      'Rounding or filling paused gaps hides unrecorded windows and distorts real SLA compliance.',
-    clarityTitle: 'Strict recorded-check calculations and transparent unrecorded gaps',
-    clarityDetail:
-      'Availability percentages derive strictly from recorded checks while unrecorded periods stay visibly marked as no data.',
-    mechanism: 'uptime_pct = (passed ÷ recorded) × 100',
-    traceSteps: [
-      { step: 'Bucket history', detail: 'Groups 24h, 7d, and 30d checks without synthetic padding' },
-      { step: 'Mark gaps', detail: 'Paused or unscheduled windows render explicitly as No data' },
-      { step: 'Compute p95', detail: 'Calculates avg, min, max, and 95th percentile latency' },
+    label: 'Honest uptime reporting',
+    headline: 'Real recorded availability without padding',
+    icon: Sparkles,
+    withoutLoop: 'Paused intervals get smoothed into artificial 100% uptime averages.',
+    withLoop: 'Uptime is calculated strictly from recorded checks with unrecorded gaps clearly marked.',
+    traceTitle: '24h availability calculation',
+    traceBadge: 'Zero synthetic fill',
+    events: [
+      {
+        step: 'Aggregate 1,432 recorded checks',
+        detail: 'Only real completed checks enter the denominator',
+        result: '1,426 passed',
+        ok: true,
+      },
+      {
+        step: 'Isolate paused maintenance window',
+        detail: 'Unchecked hours stay marked explicitly as No data',
+        result: 'No data',
+        ok: true,
+      },
+      {
+        step: 'Compute true SLA & p95 latency',
+        detail: 'Exports exact recorded percentage and percentiles',
+        result: '99.58% · 286 ms',
+        ok: true,
+      },
     ],
   },
 ];
 
 export function OperationalClaritySection() {
-  const [activeId, setActiveId] = useState<string>(SCENARIOS[0].id);
-  const active = SCENARIOS.find((item) => item.id === activeId) ?? SCENARIOS[0];
+  const [activeId, setActiveId] = useState<string>(WORKFLOWS[0].id);
+  const active = WORKFLOWS.find((item) => item.id === activeId) ?? WORKFLOWS[0];
 
   return (
-    <div className="space-y-8">
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-end">
-        <div className="lg:col-span-7 space-y-2">
-          <p className="text-xs font-semibold text-[var(--accent-signal)]">
-            Operational clarity
-          </p>
-          <h2 className="font-display text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
-            Stop piecing together downtime after users report it
-          </h2>
-        </div>
-        <p className="lg:col-span-5 text-sm sm:text-base text-[var(--text-muted)] leading-relaxed">
-          Select an operational gap to compare legacy monitoring guesswork against Loop&apos;s
-          unified check, incident, and release timeline.
+    <div className="space-y-10">
+      <div className="max-w-2xl mx-auto text-center space-y-3">
+        <h2 className="font-display text-3xl sm:text-4xl font-semibold tracking-[-0.03em] text-[var(--text-primary)] [text-wrap:balance]">
+          Clean <span className="font-editorial">Visibility.</span>
+        </h2>
+        <p className="text-sm sm:text-base text-[var(--text-muted)] leading-relaxed">
+          Compare fragmented monitoring guesswork against Loop&apos;s unified check, incident, and
+          release workflow.
         </p>
       </div>
 
-      <div className="rounded-[var(--radius-xl)] border border-[var(--border-default)] bg-[var(--surface-elevated)] overflow-hidden shadow-[var(--shadow-xs)]">
-        <div className="grid grid-cols-1 lg:grid-cols-12 divide-y lg:divide-y-0 lg:divide-x divide-[var(--border-subtle)]">
-          {/* Left 5 cols: Operational gaps selector */}
-          <div className="lg:col-span-5 bg-[var(--surface-subtle)]/45 divide-y divide-[var(--border-subtle)]">
-            <div className="px-5 py-3 flex items-center justify-between text-xs font-semibold text-[var(--text-secondary)] bg-[var(--surface-subtle)]/75">
-              <span>Common operational gaps</span>
-              <span className="font-mono font-normal text-[var(--text-muted)]">Select to trace</span>
-            </div>
-
-            {SCENARIOS.map((item) => {
-              const isSelected = item.id === active.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => setActiveId(item.id)}
-                  aria-pressed={isSelected}
-                  className={cn(
-                    'w-full px-5 py-4 text-left flex items-start justify-between gap-3 transition-colors duration-[var(--duration-fast)] cursor-pointer',
-                    isSelected
-                      ? 'bg-[var(--surface-elevated)] text-[var(--text-primary)]'
-                      : 'text-[var(--text-secondary)] hover:bg-[var(--surface-elevated)]/65 hover:text-[var(--text-primary)]'
-                  )}
-                >
-                  <div className="space-y-1 min-w-0">
-                    <div className="flex items-center gap-2 text-xs">
-                      <span
-                        className={cn(
-                          'font-mono tabular-nums font-semibold',
-                          isSelected ? 'text-[var(--accent-signal)]' : 'text-[var(--text-muted)]'
-                        )}
-                      >
-                        {item.index}
-                      </span>
-                      <span className="text-[var(--text-muted)]" aria-hidden="true">
-                        /
-                      </span>
-                      <span className="font-medium text-[var(--text-muted)]">{item.label}</span>
-                    </div>
-                    <p
-                      className={cn(
-                        'text-sm leading-snug',
-                        isSelected ? 'font-semibold text-[var(--text-primary)]' : 'font-medium'
-                      )}
-                    >
-                      {item.gapTitle}
-                    </p>
-                  </div>
-
-                  <ArrowRight
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* Left 5 cols: Clean Airy Selector Cards */}
+        <div className="lg:col-span-5 flex flex-col gap-3">
+          {WORKFLOWS.map((item) => {
+            const Icon = item.icon;
+            const isSelected = item.id === active.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => setActiveId(item.id)}
+                aria-pressed={isSelected}
+                className={cn(
+                  'w-full rounded-2xl border p-4 sm:p-5 text-left flex items-center justify-between gap-4 transition-all duration-[var(--duration-fast)] cursor-pointer',
+                  isSelected
+                    ? 'border-[var(--border-strong)] bg-[var(--surface-elevated)] shadow-[var(--shadow-sm)]'
+                    : 'border-[var(--border-subtle)] bg-[var(--surface-elevated)]/65 hover:bg-[var(--surface-elevated)] hover:border-[var(--border-default)]'
+                )}
+              >
+                <div className="flex items-start gap-3.5 min-w-0">
+                  <Icon
                     className={cn(
-                      'w-4 h-4 shrink-0 mt-1 transition-transform duration-[var(--duration-fast)]',
-                      isSelected
-                        ? 'text-[var(--accent-signal)] translate-x-0.5'
-                        : 'text-[var(--text-muted)] opacity-50'
+                      'w-4 h-4 mt-0.5 shrink-0 transition-colors',
+                      isSelected ? 'text-[var(--accent-signal)]' : 'text-[var(--text-muted)]'
                     )}
                     aria-hidden="true"
                   />
-                </button>
-              );
-            })}
-          </div>
-
-          {/* Right 7 cols: Active architectural resolution & execution trace */}
-          <div className="lg:col-span-7 p-6 sm:p-7 flex flex-col justify-between gap-6">
-            <div className="space-y-5">
-              <div className="flex flex-wrap items-center justify-between gap-2 pb-4 border-b border-[var(--border-subtle)]">
-                <span className="font-mono text-xs text-[var(--accent-signal)] font-semibold">
-                  Loop resolution · {active.index}
-                </span>
-                <span className="font-mono text-xs text-[var(--text-muted)]">
-                  {active.mechanism}
-                </span>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-4 space-y-1.5">
-                  <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                    Without Loop
-                  </p>
-                  <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                    {active.gapDetail}
-                  </p>
-                </div>
-
-                <div className="rounded-[var(--radius-md)] border border-[var(--border-default)] bg-[var(--surface-canvas)] p-4 space-y-1.5">
-                  <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--status-up)] font-semibold flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    <span>Unified Loop record</span>
-                  </p>
-                  <p className="text-sm font-medium text-[var(--text-primary)] leading-relaxed">
-                    {active.clarityTitle}
-                  </p>
-                </div>
-              </div>
-
-              <p className="text-sm text-[var(--text-secondary)] leading-relaxed">
-                {active.clarityDetail}
-              </p>
-            </div>
-
-            {/* Concrete 3-step execution trace */}
-            <div className="pt-5 border-t border-[var(--border-subtle)] space-y-3">
-              <p className="font-mono text-[11px] uppercase tracking-wider text-[var(--text-muted)]">
-                Execution pipeline
-              </p>
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {active.traceSteps.map((tr, idx) => (
-                  <div
-                    key={tr.step}
-                    className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/40 p-3 space-y-1"
-                  >
-                    <p className="font-mono text-[11px] font-semibold text-[var(--text-primary)] tabular-nums">
-                      {idx + 1}. {tr.step}
-                    </p>
-                    <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
-                      {tr.detail}
+                  <div className="space-y-1 min-w-0">
+                    <p className="text-xs font-medium text-[var(--text-muted)]">{item.label}</p>
+                    <p
+                      className={cn(
+                        'text-sm leading-snug',
+                        isSelected
+                          ? 'font-semibold text-[var(--text-primary)]'
+                          : 'font-medium text-[var(--text-secondary)]'
+                      )}
+                    >
+                      {item.headline}
                     </p>
                   </div>
-                ))}
+                </div>
+
+                <ArrowRight
+                  className={cn(
+                    'w-4 h-4 shrink-0 transition-transform duration-[var(--duration-fast)]',
+                    isSelected
+                      ? 'text-[var(--accent-signal)] translate-x-0.5'
+                      : 'text-[var(--text-muted)] opacity-40'
+                  )}
+                  aria-hidden="true"
+                />
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Right 7 cols: Concise Contrast + Dark Visual Execution Trace */}
+        <div className="lg:col-span-7 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[var(--shadow-sm)] p-6 sm:p-7 flex flex-col justify-between gap-6">
+          <div className="space-y-5">
+            <div className="space-y-1">
+              <p className="text-xs font-medium text-[var(--accent-signal)]">{active.label}</p>
+              <h3 className="text-xl font-semibold text-[var(--text-primary)] tracking-tight">
+                {active.headline}
+              </h3>
+            </div>
+
+            {/* Crisp Before / After Contrast */}
+            <div className="space-y-2.5 text-sm">
+              <div className="flex items-start gap-3 py-2 border-b border-[var(--border-subtle)]">
+                <span className="inline-flex items-center gap-1.5 w-28 shrink-0 text-xs font-medium text-[var(--text-muted)] pt-0.5">
+                  <X className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Without Loop</span>
+                </span>
+                <p className="text-[var(--text-secondary)] leading-relaxed">{active.withoutLoop}</p>
               </div>
+
+              <div className="flex items-start gap-3 py-2">
+                <span className="inline-flex items-center gap-1.5 w-28 shrink-0 text-xs font-semibold text-[var(--status-up)] pt-0.5">
+                  <Check className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>With Loop</span>
+                </span>
+                <p className="text-[var(--text-primary)] font-medium leading-relaxed">
+                  {active.withLoop}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* High-Contrast Visual Trace Panel */}
+          <div className="rounded-xl border border-[#222938] bg-[#0E131D] text-[#E2E8F0] overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-[#222938] flex items-center justify-between gap-3 text-xs font-mono">
+              <span className="text-[#94A3B8]">{active.traceTitle}</span>
+              <span className="text-[#34D399]">{active.traceBadge}</span>
+            </div>
+
+            <div className="divide-y divide-[#1E2534]">
+              {active.events.map((ev, idx) => (
+                <div
+                  key={ev.step}
+                  className="px-4 py-3 flex items-center justify-between gap-4 text-xs"
+                >
+                  <div className="flex items-start gap-3 min-w-0">
+                    <span className="font-mono text-[11px] text-[#64748B] tabular-nums pt-0.5 shrink-0">
+                      0{idx + 1}
+                    </span>
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="font-medium text-[#F8FAFC] truncate">{ev.step}</p>
+                      <p className="text-[#94A3B8] truncate">{ev.detail}</p>
+                    </div>
+                  </div>
+                  <span
+                    className={cn(
+                      'font-mono text-[11px] font-medium whitespace-nowrap shrink-0',
+                      ev.ok ? 'text-[#34D399]' : 'text-[#FBBF24]'
+                    )}
+                  >
+                    {ev.result}
+                  </span>
+                </div>
+              ))}
             </div>
           </div>
         </div>

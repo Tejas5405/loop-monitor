@@ -10,9 +10,10 @@ interface LandingNavbarProps {
 }
 
 const NAV_LINKS = [
-  { label: 'Workspace', href: '#product' },
+  { label: 'How it works', href: '#how-it-works' },
   { label: 'Capabilities', href: '#features' },
-  { label: 'Architecture', href: '#security' },
+  { label: 'Workspace', href: '#product' },
+  { label: 'Security', href: '#security' },
   { label: 'FAQ', href: '#faq' },
 ];
 
@@ -39,7 +40,7 @@ export function LandingNavbar({
 
   return (
     <header className="sticky top-0 z-[var(--z-sticky)] border-b border-[var(--border-subtle)] bg-[var(--surface-canvas)]/92 backdrop-blur-md">
-      <div className="max-w-[1400px] mx-auto h-16 px-4 sm:px-6 lg:px-8 flex items-center justify-between gap-4 lg:gap-8">
+      <div className="max-w-[1200px] mx-auto h-16 px-4 sm:px-6 flex items-center justify-between gap-4 lg:gap-8">
         {/* Zone 1: Clean single-line Brand wordmark */}
         <button
           type="button"
@@ -53,16 +54,16 @@ export function LandingNavbar({
           <span>Loop</span>
         </button>
 
-        {/* Zone 2: 4 concise single-line navigation links */}
+        {/* Zone 2: 5 concise single-line text navigation links */}
         <nav
-          className="hidden lg:flex items-center gap-1 text-sm font-medium text-[var(--text-secondary)]"
+          className="hidden lg:flex items-center gap-7 text-sm font-medium text-[var(--text-secondary)]"
           aria-label="Primary navigation"
         >
           {NAV_LINKS.map((link) => (
             <a
               key={link.href}
               href={link.href}
-              className="px-3.5 py-2 rounded-[var(--radius-md)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition-colors duration-[var(--duration-fast)] whitespace-nowrap shrink-0"
+              className="py-1.5 hover:text-[var(--text-primary)] hover:underline underline-offset-4 transition-colors duration-[var(--duration-fast)] whitespace-nowrap shrink-0"
             >
               {link.label}
             </a>

@@ -54,38 +54,32 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
     SAMPLE_MONITORS.find((row) => row.id === selectedMonitorId) ?? SAMPLE_MONITORS[0];
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <p className="text-xs font-semibold text-[var(--accent-signal)]">
-            Interactive workspace tour
-          </p>
-          <h2 className="mt-1.5 font-display text-2xl sm:text-3xl font-semibold tracking-[-0.025em] text-[var(--text-primary)]">
-            Every monitoring workflow in one interface
-          </h2>
-          <p className="mt-2 text-sm sm:text-base text-[var(--text-muted)] max-w-2xl">
-            Inspect the six operational views engineers use to verify probes, correlate releases,
-            triage incidents, and share status updates.
-          </p>
-        </div>
-        <p className="text-xs font-mono text-[var(--text-muted)] shrink-0">
-          Illustrative sample workspace
+    <div className="space-y-8">
+      <div className="max-w-2xl mx-auto text-center space-y-3">
+        <h2 className="font-display text-3xl sm:text-4xl font-semibold tracking-[-0.03em] text-[var(--text-primary)]">
+          Every workflow in <span className="font-editorial">one console.</span>
+        </h2>
+        <p className="text-sm sm:text-base text-[var(--text-muted)] leading-relaxed">
+          Explore the six operational views engineers use to verify probes, correlate releases,
+          triage incidents, and share status updates.
         </p>
       </div>
 
       <Tabs defaultValue="dashboard" variant="pill">
-        <TabsList label="Product workspace views" className="max-w-full justify-start">
-          <TabsTrigger value="dashboard">Overview</TabsTrigger>
-          <TabsTrigger value="monitors">Monitors</TabsTrigger>
-          <TabsTrigger value="incidents">Incidents</TabsTrigger>
-          <TabsTrigger value="analytics">Uptime math</TabsTrigger>
-          <TabsTrigger value="deployments">Deployments</TabsTrigger>
-          <TabsTrigger value="status">Public status</TabsTrigger>
-        </TabsList>
+        <div className="flex justify-center">
+          <TabsList label="Product workspace views" className="max-w-full justify-center">
+            <TabsTrigger value="dashboard">Overview</TabsTrigger>
+            <TabsTrigger value="monitors">Monitors</TabsTrigger>
+            <TabsTrigger value="incidents">Incidents</TabsTrigger>
+            <TabsTrigger value="analytics">Uptime math</TabsTrigger>
+            <TabsTrigger value="deployments">Deployments</TabsTrigger>
+            <TabsTrigger value="status">Public status</TabsTrigger>
+          </TabsList>
+        </div>
 
         {/* Overview */}
         <TabsContent value="dashboard">
-          <Card variant="default" className="overflow-hidden">
+          <Card variant="default" className="overflow-hidden rounded-2xl shadow-[var(--shadow-sm)]">
             <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 divide-x divide-[var(--border-subtle)] border-b border-[var(--border-subtle)] bg-[var(--surface-elevated)]">
               {[
                 { label: 'Active monitors', value: '4', meta: '3 up · 1 degraded' },
@@ -111,7 +105,7 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
                   <h3 className="text-sm font-semibold text-[var(--text-primary)]">
                     Response latency (24h sample)
                   </h3>
-                  <span className="font-mono text-[var(--text-muted)]">150 ms SLA target</span>
+                  <span className="font-mono text-[var(--text-muted)]">150 ms target</span>
                 </div>
                 <div className="h-52 w-full">
                   <ResponsiveContainer width="100%" height="100%">
@@ -190,8 +184,8 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
                           className={cn(
                             'w-full px-2.5 py-2.5 text-left text-xs space-y-0.5 transition-colors duration-[var(--duration-fast)] cursor-pointer',
                             isSelected
-                              ? 'bg-[var(--surface-subtle)]/70'
-                              : 'hover:bg-[var(--surface-subtle)]/35'
+                              ? 'bg-[var(--surface-subtle)]'
+                              : 'hover:bg-[var(--surface-subtle)]/45'
                           )}
                         >
                           <div className="flex items-center justify-between gap-2">
@@ -224,7 +218,7 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
                     );
                   })}
                 </ul>
-                <p className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/40 px-3 py-2 text-xs text-[var(--text-secondary)]">
+                <p className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/45 px-3 py-2 text-xs text-[var(--text-secondary)]">
                   <span className="font-medium text-[var(--text-primary)]">
                     {selectedEvent.service} ({selectedEvent.time} UTC):
                   </span>{' '}
@@ -259,7 +253,7 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
                       onClick={() => setSelectedMonitorId(row.id)}
                       className={cn(
                         'cursor-pointer transition-colors duration-[var(--duration-fast)]',
-                        active && 'bg-[var(--surface-subtle)]/65'
+                        active && 'bg-[var(--surface-subtle)]'
                       )}
                     >
                       <TableCell>
@@ -283,7 +277,7 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
                 })}
               </TableBody>
             </Table>
-            <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
+            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-secondary)]">
               <span>
                 Selected monitor:{' '}
                 <strong className="font-semibold text-[var(--text-primary)]">
@@ -292,7 +286,8 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
                 · {selectedMonitor.endpointLabel}
               </span>
               <span className="font-mono tabular-nums text-[var(--text-muted)]">
-                {selectedMonitor.method} every {selectedMonitor.intervalSec}s · {selectedMonitor.uptime24h.toFixed(2)}% 24h uptime
+                {selectedMonitor.method} every {selectedMonitor.intervalSec}s ·{' '}
+                {selectedMonitor.uptime24h.toFixed(2)}% 24h uptime
               </span>
             </div>
           </div>
@@ -300,8 +295,8 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
 
         {/* Incidents */}
         <TabsContent value="incidents">
-          <Card variant="default" className="overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/35 flex flex-wrap items-center justify-between gap-2 text-xs">
+          <Card variant="default" className="overflow-hidden rounded-2xl shadow-[var(--shadow-sm)]">
+            <div className="px-5 py-3.5 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/40 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-semibold text-[var(--text-primary)]">
                 Noise-resistant incident deduplication (1–10 consecutive failure threshold)
               </span>
@@ -340,7 +335,7 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
 
         {/* Honest Uptime Math */}
         <TabsContent value="analytics">
-          <Card variant="default" className="overflow-hidden">
+          <Card variant="default" className="overflow-hidden rounded-2xl shadow-[var(--shadow-sm)]">
             <CardContent className="space-y-6 p-5 sm:p-6">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-4 border-b border-[var(--border-subtle)]">
                 <div>
@@ -354,7 +349,7 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
                     </span>
                   </p>
                 </div>
-                <div className="px-3.5 py-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] font-mono text-xs text-[var(--text-primary)] shrink-0">
+                <div className="px-3.5 py-2 rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-subtle)] font-mono text-xs text-[var(--text-primary)] shrink-0">
                   uptime_pct = (passed / recorded) × 100
                 </div>
               </div>
@@ -449,7 +444,7 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
 
         {/* Public Status Pages */}
         <TabsContent value="status">
-          <Card variant="default">
+          <Card variant="default" className="rounded-2xl shadow-[var(--shadow-sm)]">
             <CardContent className="space-y-5 p-5 sm:p-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[var(--border-subtle)]">
                 <div>
