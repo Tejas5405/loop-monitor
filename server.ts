@@ -12,13 +12,13 @@ import { createServer as createViteServer } from 'vite';
 import { z } from 'zod';
 import { buildAvailabilityBuckets, computeUptimeMetrics } from './server/analytics';
 import {
-  assertAuthConfig,
   createAccessToken,
   hashPassword,
   sanitizeSlug,
   verifyAccessToken,
   verifyPassword,
 } from './server/auth';
+import { validateStartupConfig } from './server/config';
 import {
   closeDb,
   generateId,
@@ -50,11 +50,13 @@ interface AuthenticatedRequest extends Request {
   traceId?: string;
 }
 
-const PORT = Number(process.env.PORT || 3000);
-const isProduction = process.env.NODE_ENV === 'production';
+const appConfig = validateStartupConfig(process.env, 'api');
+const PORT = appConfig.port;
+const isProduction = appConfig.isProduction;
 
-// Background monitoring worker (started after initDb() succeeds in startServer)
-const worker = new LoopWorker();
+// Background monitoring worker (started ONLY when ENABLE_EMBEDDED_WORKER resolves true;
+// production/Docker/ECS run `server/worker-main.ts` as a separate service)
+const worker = appConfig.enableEmbeddedWorker ? new LoopWorker() : null;
 
 // Forward rejected async route promises into Express 4 error middleware
 function asyncHandler(
@@ -91,6 +93,22 @@ app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+
+  // Strict explicit CORS allowlist (never wildcard '*' on authenticated endpoints)
+  const requestOrigin = req.header('origin');
+  if (requestOrigin && appConfig.allowedOrigins.includes(requestOrigin)) {
+    res.setHeader('Access-Control-Allow-Origin', requestOrigin);
+    res.setHeader('Vary', 'Origin');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+    res.setHeader(
+      'Access-Control-Allow-Headers',
+      'Content-Type, Authorization, X-Request-Id, traceparent'
+    );
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+  }
 
   const start = Date.now();
   res.on('finish', () => {
@@ -223,14 +241,22 @@ app.get(
         status: 'ready',
         database: 'connected',
         dialect: db.dialect,
-        worker: {
-          running: worker.isRunning(),
-          workerId: worker.getWorkerId(),
-          queueProvider: queueProvider.name,
-          dueChecks: await queueProvider.getDueCount(),
-          lastCycleMs: metrics.workerLastCycleMs,
-          lastRunAt: metrics.workerLastRunAt || null,
-        },
+        worker: worker
+          ? {
+              mode: 'embedded',
+              running: worker.isRunning(),
+              workerId: worker.getWorkerId(),
+              queueProvider: queueProvider.name,
+              dueChecks: await queueProvider.getDueCount(),
+              lastCycleMs: metrics.workerLastCycleMs,
+              lastRunAt: metrics.workerLastRunAt || null,
+            }
+          : {
+              mode: 'external',
+              running: null,
+              queueProvider: queueProvider.name,
+              dueChecks: await queueProvider.getDueCount(),
+            },
         smtpConfigured: isSmtpConfigured(),
       });
     } catch (err) {
@@ -645,12 +671,21 @@ app.get(
         ...toDeploymentRow(r),
         monitor_name: r.monitor_name === null || r.monitor_name === undefined ? null : String(r.monitor_name),
       })),
-      worker: {
-        running: worker.isRunning(),
-        queueProvider: queueProvider.name,
-        lastRunAt: metrics.workerLastRunAt || null,
-        lastCycleMs: metrics.workerLastCycleMs,
-      },
+      worker: worker
+        ? {
+            mode: 'embedded',
+            running: worker.isRunning(),
+            queueProvider: queueProvider.name,
+            lastRunAt: metrics.workerLastRunAt || null,
+            lastCycleMs: metrics.workerLastCycleMs,
+          }
+        : {
+            mode: 'external',
+            running: null,
+            queueProvider: queueProvider.name,
+            lastRunAt: null,
+            lastCycleMs: 0,
+          },
       smtpConfigured: isSmtpConfigured(),
     });
   })
@@ -1786,13 +1821,22 @@ app.use((err: Error, req: AuthenticatedRequest, res: Response, _next: NextFuncti
 // ---------------------------------------------------------------------------
 
 async function startServer() {
-  // Enforce persistent JWT_SECRET & PostgreSQL connection in production (fail fast, no SQLite fallback)
-  assertAuthConfig();
-  const db = await initDb();
-  logStructured('info', 'loop-api', 'database_initialized', { dialect: db.dialect });
+  for (const warning of appConfig.warnings) {
+    logStructured('warn', 'loop-api', 'config_warning', { message: warning });
+  }
 
-  // Start background monitoring worker only after DB is connected
-  worker.start();
+  // PostgreSQL connection is strictly enforced in production (fail fast, no SQLite fallback)
+  const db = await initDb();
+  logStructured('info', 'loop-api', 'database_initialized', {
+    dialect: db.dialect,
+    mode: appConfig.mode,
+    workerMode: worker ? 'embedded' : 'external',
+  });
+
+  // Start embedded background monitoring worker only in single-process mode
+  if (worker) {
+    worker.start();
+  }
 
   const httpServer = http.createServer(app);
   let vite: Awaited<ReturnType<typeof createViteServer>> | undefined;
@@ -1825,13 +1869,20 @@ async function startServer() {
   httpServer.listen(PORT, '0.0.0.0', () => {
     logStructured('info', 'loop-api', 'server_listening', {
       port: PORT,
-      mode: isProduction ? 'production' : 'development',
+      mode: appConfig.mode,
       databaseDialect: db.dialect,
+      workerMode: worker ? 'embedded' : 'external',
     });
   });
 
-  const shutdown = () => {
-    worker.stop();
+  let shuttingDown = false;
+  const shutdown = async () => {
+    if (shuttingDown) return;
+    shuttingDown = true;
+    if (worker) {
+      worker.stop();
+      await worker.waitForIdle(10_000);
+    }
     const closeHttp = () => {
       httpServer.close(() => {
         void closeDb().finally(() => process.exit(0));
@@ -1843,8 +1894,8 @@ async function startServer() {
       closeHttp();
     }
   };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  process.on('SIGINT', () => void shutdown());
+  process.on('SIGTERM', () => void shutdown());
 }
 
 startServer().catch((err) => {

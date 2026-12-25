@@ -10,10 +10,10 @@ terraform {
 
   # Remote state backend (uncomment after bootstrapping S3 bucket + DynamoDB lock table)
   # backend "s3" {
-  #   bucket         = "pulse-monitor-tf-state"
+  #   bucket         = "loop-monitor-tf-state"
   #   key            = "prod/terraform.tfstate"
   #   region         = "us-east-1"
-  #   dynamodb_table = "pulse-monitor-tf-locks"
+  #   dynamodb_table = "loop-monitor-tf-locks"
   #   encrypt        = true
   # }
 }
@@ -23,7 +23,8 @@ provider "aws" {
 
   default_tags {
     tags = {
-      Project     = "pulse-monitor"
+      Project     = "loop-monitor"
+      Product     = "Loop"
       Environment = var.environment
       ManagedBy   = "terraform"
     }
@@ -31,7 +32,7 @@ provider "aws" {
 }
 
 # 1. Amazon ECR Repository (immutable tags + scan on push)
-resource "aws_ecr_repository" "pulse" {
+resource "aws_ecr_repository" "loop" {
   name                 = var.project_name
   image_tag_mutability = "IMMUTABLE"
 
@@ -44,8 +45,8 @@ resource "aws_ecr_repository" "pulse" {
   }
 }
 
-resource "aws_ecr_lifecycle_policy" "pulse" {
-  repository = aws_ecr_repository.pulse.name
+resource "aws_ecr_lifecycle_policy" "loop" {
+  repository = aws_ecr_repository.loop.name
   policy = jsonencode({
     rules = [
       {
@@ -58,6 +59,16 @@ resource "aws_ecr_lifecycle_policy" "pulse" {
           countNumber = 7
         }
         action = { type = "expire" }
+      },
+      {
+        rulePriority = 2
+        description  = "Retain last 20 tagged release images"
+        selection = {
+          tagStatus   = "any"
+          countType   = "imageCountMoreThan"
+          countNumber = 20
+        }
+        action = { type = "expire" }
       }
     ]
   })
@@ -66,27 +77,27 @@ resource "aws_ecr_lifecycle_policy" "pulse" {
 # 2. CloudWatch Log Groups
 resource "aws_cloudwatch_log_group" "api" {
   name              = "/ecs/${var.project_name}-${var.environment}/api"
-  retention_in_days = 14
+  retention_in_days = var.environment == "prod" ? 30 : 14
 }
 
 resource "aws_cloudwatch_log_group" "worker" {
   name              = "/ecs/${var.project_name}-${var.environment}/worker"
-  retention_in_days = 14
+  retention_in_days = var.environment == "prod" ? 30 : 14
 }
 
-# 3. Secrets Manager placeholders (populate values out-of-band; never commit secrets)
+# 3. Secrets Manager placeholder (populate JSON keys out-of-band; never commit secrets)
 resource "aws_secretsmanager_secret" "app_secrets" {
   name        = "${var.project_name}/${var.environment}/app"
-  description = "Runtime secrets (JWT_SECRET, DATABASE_URL, SMTP credentials) for Pulse"
+  description = "Runtime JSON secrets (DATABASE_URL, JWT_SECRET, SMTP credentials) for Loop"
 }
 
 # 4. ECS Cluster
 resource "aws_ecs_cluster" "main" {
-  name = "${var.project_name}-cluster"
+  name = "${var.project_name}-${var.environment}-cluster"
 
   setting {
     name  = "containerInsights"
-    value = "enabled"
+    value = var.environment == "prod" ? "enabled" : "disabled"
   }
 }
 
@@ -129,7 +140,7 @@ resource "aws_iam_role" "ecs_task" {
   assume_role_policy = data.aws_iam_policy_document.ecs_assume.json
 }
 
-# 6. GitHub Actions OIDC Deploy Role (scoped strictly to the pulse-monitor repo)
+# 6. GitHub Actions OIDC Deploy Role (scoped strictly to the intended repo & protected environment)
 data "aws_iam_policy_document" "github_oidc_assume" {
   count = var.github_oidc_provider_arn != "" ? 1 : 0
   statement {
@@ -165,7 +176,7 @@ data "aws_iam_policy_document" "github_deploy_permissions" {
     resources = ["*"]
   }
   statement {
-    sid = "EcrPushPulseRepo"
+    sid = "EcrPushLoopRepo"
     actions = [
       "ecr:BatchCheckLayerAvailability",
       "ecr:CompleteLayerUpload",
@@ -175,11 +186,13 @@ data "aws_iam_policy_document" "github_deploy_permissions" {
       "ecr:BatchGetImage",
       "ecr:GetDownloadUrlForLayer"
     ]
-    resources = [aws_ecr_repository.pulse.arn]
+    resources = [aws_ecr_repository.loop.arn]
   }
   statement {
-    sid = "EcsDeployPulseCluster"
+    sid = "EcsDeployLoopCluster"
     actions = [
+      "ecs:RunTask",
+      "ecs:DescribeTasks",
       "ecs:UpdateService",
       "ecs:DescribeServices"
     ]
@@ -190,6 +203,14 @@ data "aws_iam_policy_document" "github_deploy_permissions" {
       values   = [aws_ecs_cluster.main.arn]
     }
   }
+  statement {
+    sid     = "PassEcsRoles"
+    actions = ["iam:PassRole"]
+    resources = [
+      aws_iam_role.ecs_execution.arn,
+      aws_iam_role.ecs_task.arn
+    ]
+  }
 }
 
 resource "aws_iam_role_policy" "github_deploy_policy" {
@@ -199,19 +220,21 @@ resource "aws_iam_role_policy" "github_deploy_policy" {
   policy = data.aws_iam_policy_document.github_deploy_permissions[0].json
 }
 
-# 7. RDS PostgreSQL Instance (encrypted, private, automated backups)
-# NOTE: Attach vpc_security_group_ids and db_subnet_group_name before any production apply.
+# 7. Private, Encrypted RDS PostgreSQL 16 Instance
 resource "aws_db_instance" "postgres" {
   identifier                  = "${var.project_name}-${var.environment}-db"
   engine                      = "postgres"
   engine_version              = "16.4"
   instance_class              = var.db_instance_class
   allocated_storage           = 20
+  storage_type                = "gp3"
   storage_encrypted           = true
-  db_name                     = "pulse_monitor"
-  username                    = "pulse_admin"
+  db_name                     = var.db_name
+  username                    = var.db_username
   manage_master_user_password = true
-  backup_retention_period     = 7
+  db_subnet_group_name        = aws_db_subnet_group.main.name
+  vpc_security_group_ids      = [aws_security_group.rds.id]
+  backup_retention_period     = var.environment == "prod" ? 7 : 1
   deletion_protection         = var.environment == "prod"
   skip_final_snapshot         = var.environment != "prod"
   publicly_accessible         = false

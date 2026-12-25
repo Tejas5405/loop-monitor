@@ -309,6 +309,17 @@ export class LoopWorker {
     return this.running;
   }
 
+  isBusy(): boolean {
+    return this.cycleInFlight;
+  }
+
+  async waitForIdle(timeoutMs = 15_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    while (this.cycleInFlight && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
+
   getWorkerId(): string {
     return this.workerId;
   }

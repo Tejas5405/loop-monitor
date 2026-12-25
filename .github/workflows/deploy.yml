@@ -11,19 +11,16 @@ on:
         options: [dev, prod]
 
 permissions:
-  id-token: write # Required for AWS OIDC federation (no long-lived AWS keys)
+  id-token: write # AWS OIDC federation (no long-lived AWS access keys)
   contents: read
 
 env:
   AWS_REGION: us-east-1
   ECR_REPOSITORY: loop-monitor
-  ECS_CLUSTER: loop-monitor-cluster
-  ECS_API_SERVICE: loop-monitor-api
-  ECS_WORKER_SERVICE: loop-monitor-worker
 
 jobs:
   deploy:
-    name: Build, Push to ECR & Deploy ECS Fargate
+    name: Build, Migrate & Deploy ECS Fargate
     runs-on: ubuntu-latest
     environment: ${{ github.event.inputs.environment }}
     steps:
@@ -34,13 +31,13 @@ jobs:
         uses: aws-actions/configure-aws-credentials@e3dd6a429d7300a6a4c196c26e071d42e0343502 # v4.0.2
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
-          aws-region: ${{ env.AWS_REGION }}
+          aws-region: ${{ vars.AWS_REGION || env.AWS_REGION }}
 
       - name: Login to Amazon ECR
         id: login-ecr
         uses: aws-actions/amazon-ecr-login@062b18b96a7aff071d4dc91bc00c4c1a7945b076 # v2.0.1
 
-      - name: Build and push immutable image tag
+      - name: Build and push immutable commit-tagged image
         env:
           ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
@@ -48,22 +45,38 @@ jobs:
           docker build -t "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG" .
           docker push "$ECR_REGISTRY/$ECR_REPOSITORY:$IMAGE_TAG"
 
-      - name: Roll out ECS API service
+      - name: Run database migration task and roll out API + Worker
+        env:
+          TARGET_ENV: ${{ github.event.inputs.environment }}
+          ECS_CLUSTER: loop-monitor-${{ github.event.inputs.environment }}-cluster
+          ECS_API_SERVICE: loop-monitor-${{ github.event.inputs.environment }}-api
+          ECS_WORKER_SERVICE: loop-monitor-${{ github.event.inputs.environment }}-worker
+          MIGRATE_TASK_DEF: loop-monitor-${{ github.event.inputs.environment }}-migrate
+          SUBNET_IDS: ${{ vars.ECS_PRIVATE_SUBNET_IDS }}
+          SECURITY_GROUP_ID: ${{ vars.ECS_WORKER_SG_ID }}
         run: |
-          aws ecs update-service \
+          echo "Deploying commit ${{ github.sha }} to $TARGET_ENV"
+          echo "1) Execute one-shot migration task ($MIGRATE_TASK_DEF) before updating services:"
+          TASK_ARN=$(aws ecs run-task \
             --cluster "$ECS_CLUSTER" \
-            --service "$ECS_API_SERVICE" \
-            --force-new-deployment
+            --launch-type FARGATE \
+            --task-definition "$MIGRATE_TASK_DEF" \
+            --network-configuration "awsvpcConfiguration={subnets=[$SUBNET_IDS],securityGroups=[$SECURITY_GROUP_ID],assignPublicIp=DISABLED}" \
+            --query 'tasks[0].taskArn' --output text)
+          aws ecs wait tasks-stopped --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN"
+          EXIT_CODE=$(aws ecs describe-tasks --cluster "$ECS_CLUSTER" --tasks "$TASK_ARN" \
+            --query 'tasks[0].containers[0].exitCode' --output text)
+          test "$EXIT_CODE" = "0"
 
-      - name: Roll out ECS Worker service
-        run: |
-          aws ecs update-service \
-            --cluster "$ECS_CLUSTER" \
-            --service "$ECS_WORKER_SERVICE" \
-            --force-new-deployment
+          echo "2) Roll out ECS API and Worker services:"
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_API_SERVICE" --force-new-deployment
+          aws ecs update-service --cluster "$ECS_CLUSTER" --service "$ECS_WORKER_SERVICE" --force-new-deployment
+          aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_API_SERVICE" "$ECS_WORKER_SERVICE"
 
-      - name: Wait for services stability
+      - name: Post-deploy smoke verification (when APP_BASE_URL is configured)
+        if: vars.APP_BASE_URL != ''
+        env:
+          APP_BASE_URL: ${{ vars.APP_BASE_URL }}
         run: |
-          aws ecs wait services-stable \
-            --cluster "$ECS_CLUSTER" \
-            --services "$ECS_API_SERVICE" "$ECS_WORKER_SERVICE"
+          curl -sf "$APP_BASE_URL/api/health/ready"
+          echo "Smoke check succeeded for $APP_BASE_URL"

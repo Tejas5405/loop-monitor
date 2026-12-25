@@ -1,0 +1,12 @@
+# Copy to dev.tfvars (gitignored) before running terraform plan in an authorized AWS account.
+aws_region           = "us-east-1"
+project_name         = "loop-monitor"
+environment          = "dev"
+db_instance_class    = "db.t4g.micro"
+enable_nat_gateway   = true
+api_desired_count    = 1
+worker_desired_count = 1
+container_image_tag  = "bootstrap"
+allowed_origins      = "http://localhost:3000"
+github_repo          = "OWNER/loop-monitor"
+# github_oidc_provider_arn = "arn:aws:iam::ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com"

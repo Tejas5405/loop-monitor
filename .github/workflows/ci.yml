@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   test-and-build:
-    name: Typecheck, Test & Build
+    name: Typecheck, Unit Tests & Build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -21,21 +21,68 @@ jobs:
         uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
         with:
           node-version: "22"
+          cache: npm
 
-      - name: Install dependencies
-        run: if [ -f package-lock.json ]; then npm ci --no-audit --no-fund; else npm install --no-audit --no-fund; fi
+      - name: Install dependencies (clean lockfile)
+        run: npm ci --no-audit --no-fund
 
-      - name: TypeScript type checking
-        run: npm run lint
+      - name: TypeScript type checking & lint
+        run: npm run typecheck && npm run lint
 
-      - name: Run unit tests (SSRF, Analytics, Webhook, Auth)
+      - name: Run unit tests (SSRF, Analytics, Webhook, Auth, Engine, Config)
         run: npm test
 
       - name: Build production frontend
         run: npm run build
 
+      - name: Production dependency audit (advisory)
+        run: npm audit --omit=dev --audit-level=high || true
+
+  postgres-integration:
+    name: PostgreSQL 16 Migrations & Integration Tests
+    runs-on: ubuntu-latest
+    needs: test-and-build
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: loop_ci
+          POSTGRES_PASSWORD: loop_ci_ephemeral_password
+          POSTGRES_DB: loop_monitor_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U loop_ci -d loop_monitor_test"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    env:
+      DATABASE_URL: postgresql://loop_ci:loop_ci_ephemeral_password@127.0.0.1:5432/loop_monitor_test
+      PG_SSL: "false"
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@39370e3970a6d050c480ffad4ff0ed4d3fdee5af # v4.1.0
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Run PostgreSQL migrations (fresh DB)
+        run: npm run migrate
+
+      - name: Verify migration idempotency (second run)
+        run: npm run migrate
+
+      - name: Run all 17 PostgreSQL 16 integration tests
+        run: npm run test:pg
+
   container-and-trivy:
-    name: Docker Build & Trivy Scan
+    name: Docker Build & Trivy Security Scan
     runs-on: ubuntu-latest
     needs: test-and-build
     steps:
@@ -53,13 +100,32 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL,HIGH
 
-      - name: Build Loop Docker image
+      - name: Build Loop API/Worker Docker image
         run: docker build -t loop-monitor:${{ github.sha }} .
 
-      - name: Run Trivy container vulnerability scan
+      - name: Build Loop Frontend Nginx Docker image
+        run: docker build -f Dockerfile.frontend -t loop-monitor-frontend:${{ github.sha }} .
+
+      - name: Validate Docker Compose syntax
+        env:
+          POSTGRES_PASSWORD: ci_validation_placeholder_only
+          JWT_SECRET: ci_validation_placeholder_secret_minimum_32_chars
+          GRAFANA_ADMIN_PASSWORD: ci_validation_placeholder_only
+        run: docker compose config --quiet
+
+      - name: Run Trivy container scan (API/Worker)
         uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # 0.29.0
         with:
           image-ref: loop-monitor:${{ github.sha }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: CRITICAL,HIGH
+
+      - name: Run Trivy container scan (Frontend)
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # 0.29.0
+        with:
+          image-ref: loop-monitor-frontend:${{ github.sha }}
           format: table
           exit-code: "1"
           ignore-unfixed: true

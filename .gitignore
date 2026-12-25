@@ -1,17 +1,41 @@
+# Dependencies & build output
 node_modules/
 build/
 dist/
 coverage/
+
+# OS & editor files
 .DS_Store
 *.log
-.env*
+npm-debug.log*
+
+# Environment & secrets (NEVER commit)
+.env
+.env.*
 !.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Local databases & runtime data
 data/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
+*.db
+
+# Infrastructure state & local caches
 .terraform/
 *.tfstate
 *.tfstate.*
-.playwright-cli/
+*.tfvars
+!*.tfvars.example
 
+# Test, preview & AI Studio temporary artifacts
+.playwright-cli/
+.aistudio/
+.vite/
+public/assets/aistudio/
+*.tmp
+*.zip

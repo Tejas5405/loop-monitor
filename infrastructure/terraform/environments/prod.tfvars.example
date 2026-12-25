@@ -1,0 +1,13 @@
+# Copy to prod.tfvars (gitignored) before running terraform plan in an authorized AWS account.
+aws_region           = "us-east-1"
+project_name         = "loop-monitor"
+environment          = "prod"
+db_instance_class    = "db.t4g.small"
+enable_nat_gateway   = true
+api_desired_count    = 2
+worker_desired_count = 1
+container_image_tag  = "COMMIT_SHA"
+allowed_origins      = "https://loop.yourdomain.com"
+# acm_certificate_arn      = "arn:aws:acm:us-east-1:ACCOUNT_ID:certificate/CERT_ID"
+github_repo          = "OWNER/loop-monitor"
+# github_oidc_provider_arn = "arn:aws:iam::ACCOUNT_ID:oidc-provider/token.actions.githubusercontent.com"

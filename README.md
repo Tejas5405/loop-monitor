@@ -1,91 +1,84 @@
-# Loop – Uptime & Deployment Monitoring Platform
+# Loop — Uptime Monitoring & Deployment Intelligence Platform
 
-**Repository:** `loop-monitor`
+**Repository:** `loop-monitor`  
+**Stack:** Node.js 22 · Express · React 19 · TypeScript · Vite · PostgreSQL 16 (`pg`) · Docker Compose · Prometheus · Grafana · Terraform · GitHub Actions
 
-Loop is a cloud-native uptime monitoring, automated incident detection, deployment tracking, and public status page platform built with React, TypeScript, Tailwind CSS, Recharts, Node.js, Express, and SQL persistence (SQLite for zero-config local preview; PostgreSQL migration provided for Docker Compose & AWS production).
+Loop is a cloud-native uptime monitoring, automated incident detection, SSRF-safe HTTP probing, deployment tracking, and public status page platform. It runs completely independently on macOS, Linux, or Windows outside any hosted preview environment.
 
 ## Core Capabilities
 
-1. **Website & API Monitoring** — HTTP/HTTPS `GET`/`HEAD` checks with configurable intervals, timeouts, expected status ranges, failure thresholds, and per-account quotas.
-2. **OWASP-Aligned SSRF Protection** — Scheme restriction (`http:`/`https:`), port restriction (`80`/`443`), full IPv4/IPv6 CIDR blocking (loopback, RFC 1918, link-local, cloud metadata `169.254.169.254`, IPv4-mapped IPv6, NAT64), DNS validation, pinned-IP TCP sockets to prevent DNS rebinding, and per-hop redirect validation.
-3. **Background Monitoring Worker** — Lease-based concurrent job claiming inside atomic SQL transactions (`SQS`-ready `MonitorQueueProvider` abstraction).
-4. **Honest Uptime Analytics** — 24h, 7d, and 30d uptime percentages, avg/min/max/p95 latency computed strictly from persisted `check_results`. Missing intervals report `no_data` rather than `100%`.
-5. **Incident State Machine** — Opens incidents only after configured consecutive failures, prevents duplicates while active, tracks acknowledgement/resolution notes, and computes recovery duration.
-6. **SMTP Notification System** — Service-down, recovery, and test alerts with delivery retry history and automatic structured dev logging when SMTP credentials are absent.
-7. **Deployment Tracking & GitHub Webhooks** — Manual release logging plus `POST /api/webhooks/github` with HMAC-SHA256 verification, timestamp skew window (`±300s`), and delivery ID replay protection.
-8. **Scrubbed Public Status Pages** — Unique `/status/:slug` URLs displaying service status, uptime %, availability strip, and incident timelines while strictly stripping internal URLs, headers, resolved IPs, and secrets.
-9. **Observability** — Prometheus text exposition metrics at `GET /metrics`, structured JSON logging with redaction, `X-Request-Id` / `traceparent` propagation, and preconfigured Grafana dashboard.
-10. **Cloud & DevSecOps** — Multi-stage non-root Dockerfile, Docker Compose with optional `observability` profile, GitHub Actions CI/CD with Trivy scanning & OIDC AWS deploy, and Terraform IaC.
+1. **Website & API Monitoring** — HTTP/HTTPS `GET`/`HEAD` checks using Node.js HTTP with configurable intervals, timeouts, expected status ranges, failure thresholds, and per-account quotas.
+2. **OWASP-Aligned SSRF Protection** — Scheme restriction (`http:`/`https:`), port restriction (`80`/`443`), full IPv4/IPv6 CIDR blocking (loopback, RFC 1918, link-local, cloud metadata `169.254.169.254`, IPv4-mapped IPv6, NAT64), DNS validation, pinned-IP TCP sockets, and per-hop redirect validation.
+3. **Separated API & Monitoring Worker** — Stateless Express API (`server.ts`) and independent background worker (`server/worker-main.ts`) using PostgreSQL `SELECT ... FOR UPDATE SKIP LOCKED` lease claiming and graceful shutdown.
+4. **Honest Uptime Analytics** — 24h, 7d, and 30d uptime percentages and avg/min/max/p95 latency computed strictly from persisted `check_results`. Missing intervals report `no_data` instead of fabricating `100%`.
+5. **Incident State Machine** — Opens incidents after consecutive failures, prevents duplicate open incidents via partial unique index, tracks acknowledgement/resolution notes, and computes recovery duration.
+6. **SMTP Notification System** — Service-down, recovery, and test alerts with delivery retry history and safe structured stdout fallback when SMTP is unconfigured.
+7. **Deployment Tracking & GitHub Webhooks** — Manual release logging plus `POST /api/webhooks/github` with HMAC-SHA256 verification, timestamp skew window (`±300s`), and replay protection.
+8. **Scrubbed Public Status Pages** — Unique `/status/:slug` URLs stripping internal URLs, headers, resolved IPs, and secrets.
+9. **Observability** — Internal Prometheus `/metrics` endpoints on both API (`:3000`) and Worker (`:9100`, blocked publicly by Nginx), structured JSON logs with redaction, and auto-provisioned Grafana dashboards.
+10. **Cloud & DevSecOps** — Non-root multi-stage Dockerfiles (`Dockerfile`, `Dockerfile.frontend`), PostgreSQL 16 CI service container, Trivy scanning, GitHub Actions OIDC deploy, and AWS Terraform IaC.
 
-## Architecture
+## First Run (macOS / VS Code)
 
-```text
-Browser (React 19 + TypeScript + Tailwind CSS + Recharts)
-        │  HTTPS / Authorization: Bearer <token in JS memory>
-        ▼
-Loop API (Express + Zod + OpenAPI + Trace Propagation)
-   ├── /metrics          → Prometheus & Grafana
-   ├── /api/webhooks/*   → HMAC-SHA256 + Timestamp + Replay Guard
-   ├── /api/status/:slug → Scrubbed Public Status Projection
-   └── Relational Store (node:sqlite preview / PostgreSQL prod)
-        ▲
-        │  Atomic lease claim (MonitorQueueProvider abstraction)
-Background Monitoring Worker
-   └── IP-pinned SSRF-safe HTTP Probe
-        └── Incident State Machine → SMTP Notifications
-```
+**Prerequisites:** Node.js 22, npm 10+, Docker Desktop, Visual Studio Code.
 
-## Uptime Formula
-
-```text
-uptime_pct = (successful_checks / total_recorded_checks) × 100
-```
-
-When `total_recorded_checks === 0`, Loop returns `null` (`—` in the UI) instead of fabricating `100%`.
-
-## Quick Start
-
-### Local Development
 ```bash
-npm install
-npm test
-npm run lint
-npm run build
-npm run dev
+npm ci
+npm run setup
+docker compose up --build -d
+npm run doctor
+npm run smoke
 ```
 
-### Docker Compose (Core Stack)
+- **Loop Web App & API Proxy:** `http://localhost:3000`
+- **PostgreSQL 16 (localhost only):** `127.0.0.1:5432`
+- **Prometheus (`--profile observability`):** `http://127.0.0.1:9090`
+- **Grafana (`--profile observability`):** `http://127.0.0.1:3001`
+
+To stop safely (preserving database data):
 ```bash
-cp .env.example .env
-docker compose up --build
+docker compose down
 ```
+> **Never** run `docker compose down -v` unless you intentionally want to delete the `loop_pgdata` volume.
 
-### Docker Compose with Prometheus & Grafana
-```bash
-docker compose --profile observability up --build
-```
+## Canonical Scripts
 
-- Loop App: `http://localhost:3000`
-- Prometheus: `http://127.0.0.1:9090` (auth-scoped localhost binding)
-- Grafana: `http://127.0.0.1:3001` (anonymous access disabled)
+| Command | Purpose |
+| --- | --- |
+| `npm run setup` | Checks Node 22 and creates `.env` with generated local dev secrets (never overwrites/prints secrets) |
+| `npm run doctor` | Checks Node, npm, lockfile, `.env`, Docker, Compose, PostgreSQL TCP, and ports (`PASS`/`WARNING`/`BLOCKED`) |
+| `npm run dev` | Starts single-process dev server (Vite middleware + API + embedded worker, SQLite if `DATABASE_URL` unset) |
+| `npm run start` | Starts Express API via `tsx server.ts` |
+| `npm run worker` | Starts standalone monitoring worker (`server/worker-main.ts`, internal `/metrics` on `:9100`) |
+| `npm run migrate` | Runs advisory-locked PostgreSQL migrations (`server/migrate.ts`) |
+| `npm run build` | Builds React production bundle into `dist/` |
+| `npm run typecheck` / `npm run lint` | Runs `tsc --noEmit` |
+| `npm test` | Runs unit & engine tests |
+| `npm run test:pg` | Runs 17 PostgreSQL 16 integration tests (requires `DATABASE_URL` pointing to an isolated test DB) |
+| `npm run verify` | Runs `typecheck`, `test`, and `build` |
+| `npm run local:up` / `npm run local:down` | Starts / stops Docker Compose stack |
+| `npm run logs` | Follows Docker Compose logs |
+| `npm run smoke` | Runs live end-to-end smoke check against `http://localhost:3000` |
 
 ## Documentation
 
+- [VS Code Setup Guide (macOS)](docs/VS_CODE_SETUP.md)
+- [ZIP Export Guide](docs/ZIP_EXPORT_GUIDE.md)
+- [Local Development Guide](docs/LOCAL_DEVELOPMENT.md)
+- [Environment Variables Reference](docs/ENVIRONMENT_VARIABLES.md)
+- [Production Deployment Guide](docs/PRODUCTION_DEPLOYMENT.md)
+- [Release Checklist](docs/RELEASE_CHECKLIST.md)
+- [Troubleshooting Guide](docs/TROUBLESHOOTING.md)
+- [Release Manifest](docs/RELEASE_MANIFEST.md)
 - [Architecture](docs/ARCHITECTURE.md)
-- [Security Model](SECURITY.md)
 - [API Documentation](docs/API_DOCUMENTATION.md)
-- [Model & Data Flow](docs/MODEL_AND_DATA_FLOW.md)
-- [AWS Deployment](docs/DEPLOYMENT.md)
-- [Cost Estimation](docs/COST_ESTIMATION.md)
-- [ADR-001: SSRF Protection](docs/adr/001-ssrf-protection.md)
-- [Contributing](CONTRIBUTING.md)
-- [Changelog](CHANGELOG.md)
+- [AWS Cost Estimation](docs/COST_ESTIMATION.md)
+- [Security Model](SECURITY.md)
 
 ## Known Limitations
 
-- The live sandbox runtime uses Node 22 native SQLite (`node:sqlite`) for zero-config persistence; PostgreSQL migration (`migrations/001_initial_postgres.sql`) is provided for Docker Compose and AWS RDS deployments.
-- Docker daemon and Terraform CLI are not executed inside the preview sandbox; run `docker compose up --build` and `terraform validate` in an environment with those binaries installed or via GitHub Actions.
-- AWS resources are defined in Terraform but intentionally **not** provisioned without explicit owner authorization.
+- PostgreSQL 16 and Docker Compose runtime tests cannot execute inside environments without Docker/PostgreSQL installed; run them on macOS or via `.github/workflows/ci.yml`.
+- AWS resources are defined in `infrastructure/terraform/` but are **not** provisioned automatically.
 
 ## License
 
