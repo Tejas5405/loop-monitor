@@ -18,7 +18,7 @@ const variantClasses: Record<ButtonVariant, string> = {
   secondary:
     'bg-[var(--surface-subtle)] text-[var(--text-primary)] border border-[var(--border-subtle)] hover:bg-[var(--border-subtle)]',
   outline:
-    'bg-[var(--surface-elevated)] text-[var(--text-primary)] border border-[var(--border-default)] hover:bg-[var(--surface-subtle)]',
+    'bg-[var(--surface-elevated)] text-[var(--text-primary)] border border-[var(--border-default)] hover:bg-[var(--surface-subtle)] hover:border-[var(--border-strong)]',
   ghost:
     'bg-transparent text-[var(--text-secondary)] border border-transparent hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]',
   destructive:
@@ -26,7 +26,7 @@ const variantClasses: Record<ButtonVariant, string> = {
 };
 
 const sizeClasses: Record<ButtonSize, string> = {
-  sm: 'min-h-9 px-3 text-xs gap-1.5',
+  sm: 'min-h-9 px-3.5 text-xs gap-1.5',
   md: 'min-h-10 px-4 text-sm gap-2',
   lg: 'min-h-11 px-5 text-sm gap-2',
   icon: 'h-10 w-10 p-0 shrink-0',
@@ -55,9 +55,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(function 
       disabled={isDisabled}
       aria-busy={loading || undefined}
       className={cn(
-        'inline-flex items-center justify-center rounded-[var(--radius-md)] font-medium leading-none whitespace-nowrap select-none',
-        'transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
-        'disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer',
+        'group inline-flex items-center justify-center rounded-[var(--radius-md)] font-medium leading-none whitespace-nowrap select-none shrink-0',
+        'transition-[transform,background-color,border-color,box-shadow,opacity] duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
+        'active:scale-[0.98] disabled:active:scale-100 disabled:opacity-55 disabled:cursor-not-allowed cursor-pointer',
         variantClasses[variant],
         sizeClasses[size],
         fullWidth && 'w-full',

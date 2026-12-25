@@ -19,6 +19,7 @@ data
 .aistudio
 .vite
 public/assets/aistudio
+firebase-applet-config.json
 infrastructure
 monitoring
 docs

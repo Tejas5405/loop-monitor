@@ -12,27 +12,52 @@ export interface LogEntry {
   [key: string]: unknown;
 }
 
+const SENSITIVE_KEY_PATTERN =
+  /pass(word)?|token|secret|authorization|cookie|credential|apikey|api_key|signature|private_key/i;
+
+function scrubStringValue(value: string): string {
+  return value
+    .replace(/Bearer\s+[A-Za-z0-9\-._~+/]+=*/gi, 'Bearer [REDACTED]')
+    .replace(/(postgres(?:ql)?:\/\/[^:\s/@]+:)[^@\s/]+@/gi, '$1[REDACTED]@');
+}
+
+export function redactLogData(value: unknown, depth = 0): unknown {
+  if (depth > 6) return '[TRUNCATED]';
+  if (typeof value === 'string') {
+    return scrubStringValue(value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => redactLogData(item, depth + 1));
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(value as Record<string, unknown>)) {
+      if (SENSITIVE_KEY_PATTERN.test(key)) {
+        out[key] = '[REDACTED]';
+      } else {
+        out[key] = redactLogData(val, depth + 1);
+      }
+    }
+    return out;
+  }
+  return value;
+}
+
 export function logStructured(
   level: LogEntry['level'],
   service: LogEntry['service'],
   event: string,
   meta: Record<string, unknown> = {}
 ): void {
+  const sanitizedMeta = redactLogData(meta) as Record<string, unknown>;
   const entry: LogEntry = {
     timestamp: new Date().toISOString(),
     level,
     service,
     event,
-    ...meta,
+    ...sanitizedMeta,
   };
-  // Never log sensitive headers or secrets
-  const redacted = { ...entry };
-  for (const key of ['password', 'passwordHash', 'token', 'secret', 'smtpPass', 'authorization']) {
-    if (key in redacted) {
-      redacted[key] = '[REDACTED]';
-    }
-  }
-  const line = JSON.stringify(redacted);
+  const line = JSON.stringify(entry);
   if (level === 'error') {
     console.error(line);
   } else {

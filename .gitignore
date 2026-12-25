@@ -37,5 +37,6 @@ data/
 .aistudio/
 .vite/
 public/assets/aistudio/
+firebase-applet-config.json
 *.tmp
 *.zip

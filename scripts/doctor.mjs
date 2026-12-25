@@ -136,6 +136,19 @@ async function main() {
     record('PASS', 'JWT_SECRET', 'Set and meets >= 32 char length (value hidden)');
   }
 
+  const googleClientId = env.GOOGLE_CLIENT_ID?.trim() || env.VITE_GOOGLE_CLIENT_ID?.trim() || '';
+  if (!googleClientId) {
+    record('WARNING', 'Google Sign-In', 'Optional GOOGLE_CLIENT_ID not set — email/password auth remains active');
+  } else if (isPlaceholder(googleClientId)) {
+    record(
+      env.NODE_ENV === 'production' ? 'BLOCKED' : 'WARNING',
+      'Google Sign-In',
+      'GOOGLE_CLIENT_ID appears to be a placeholder value'
+    );
+  } else {
+    record('PASS', 'Google Sign-In', 'GOOGLE_CLIENT_ID configured (public Web Client ID)');
+  }
+
   if (env.SMTP_HOST?.trim()) {
     record('PASS', 'SMTP', 'SMTP_HOST configured (credentials hidden)');
   } else {

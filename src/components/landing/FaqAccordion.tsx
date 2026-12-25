@@ -11,17 +11,17 @@ const FAQ_ITEMS: FaqItem[] = [
   {
     question: 'What is Loop?',
     answer:
-      'Loop is a self-hostable uptime monitoring and deployment intelligence platform. It combines scheduled HTTP/HTTPS checks, consecutive-failure incident detection, response-time analytics, HMAC-signed GitHub deployment tracking, email notifications, and scrubbed public status pages in one workspace.',
+      'Loop is an uptime monitoring and deployment intelligence platform. It combines scheduled HTTP/HTTPS checks, consecutive-failure incident detection, response-time analytics, signed GitHub deployment tracking, email notifications, and privacy-filtered public status pages in one workspace.',
   },
   {
     question: 'How does website monitoring work?',
     answer:
-      'A background monitoring worker claims due monitors atomically from the database, validates DNS records against private and metadata IP ranges, sends a real GET or HEAD request with IP pinning and redirect checks, and persists status codes, latency, and outcome details.',
+      'A dedicated background monitoring service executes scheduled GET or HEAD requests, validates public destinations across redirects, and records HTTP status codes, response latency, and check outcomes.',
   },
   {
     question: 'Which endpoints can be monitored?',
     answer:
-      'You can monitor public HTTP and HTTPS websites and REST API endpoints using GET or HEAD methods. Loop blocks loopback, RFC 1918 private networks, link-local and IPv6 local addresses, cloud metadata endpoints, embedded credentials, and non-HTTP ports to reduce SSRF risk.',
+      'You can monitor public HTTP and HTTPS websites and REST API endpoints using GET or HEAD methods. Loop blocks loopback, private network, link-local, and restricted metadata addresses as well as embedded credentials and non-HTTP ports.',
   },
   {
     question: 'How frequently are checks performed?',
@@ -36,32 +36,32 @@ const FAQ_ITEMS: FaqItem[] = [
   {
     question: 'How are incidents detected?',
     answer:
-      'Each monitor defines a consecutive failure threshold between 1 and 10 checks (default 2). Loop opens a single active incident when consecutive failures reach that threshold, prevents duplicate open incidents via database uniqueness constraints, and resolves the incident automatically with recorded duration once checks recover.',
+      'Each monitor defines a consecutive failure threshold between 1 and 10 checks (default 2). Loop opens a single active incident when consecutive failures reach that threshold, prevents duplicate open incidents automatically, and resolves the incident with recorded duration once checks recover.',
   },
   {
     question: 'Can I publish a public status page?',
     answer:
-      'Yes. You can mark individual services as public and share a status page under a unique slug at /status/<slug>. Public views expose availability history and incident timelines while scrubbing private monitor URLs, headers, and internal metadata.',
+      'Yes. You can mark individual services as public and share a status page under your custom URL slug. Public views display availability history and incident timelines while keeping private monitor URLs, headers, and account details hidden.',
   },
   {
     question: 'How does GitHub deployment tracking work?',
     answer:
-      'You can log releases manually or post signed events from GitHub Actions to POST /api/webhooks/github. Loop verifies the HMAC-SHA256 signature against the raw request body, checks timestamp skew (±300 seconds), and tracks delivery IDs to reject replayed requests.',
+      'You can log releases manually or post signed events from your GitHub Actions workflows. Loop verifies the request signature, timestamp window, and unique delivery identifier to prevent replays before linking the deployment to your workspace timeline.',
   },
   {
     question: 'How is monitoring data stored?',
     answer:
-      'PostgreSQL 16 is the production database for users, monitors, check results, incidents, deployments, notifications, and revoked tokens, accessed through the pg driver with versioned SQL migrations. SQLite is available only for explicit local development and unit testing.',
+      'Your monitors, check history, incidents, release events, and alert logs are stored persistently in your workspace and strictly isolated to your account.',
   },
   {
-    question: 'How can I configure email notifications?',
+    question: 'How do email notifications work?',
     answer:
-      'Configure SMTP_HOST, SMTP_PORT, SMTP_SECURE, SMTP_USER, SMTP_PASS, and SMTP_FROM in your environment to send real incident and recovery emails via Nodemailer. When SMTP_HOST is not set in development, notifications are recorded in the delivery log and stdout.',
+      'Loop automatically sends incident and recovery emails to your account address when email delivery is enabled for your environment, and records every delivery attempt with retry controls in your Notifications history.',
   },
   {
-    question: 'Can I deploy Loop myself?',
+    question: 'Who can use Loop?',
     answer:
-      'Yes. Loop includes Dockerfiles for the API, standalone worker, and frontend Nginx container, a complete docker-compose.yml stack with PostgreSQL, Prometheus, and Grafana profiles, GitHub Actions CI/CD workflows, and modular AWS Terraform definitions for ECS Fargate and RDS PostgreSQL.',
+      'Loop is built for individual developers, backend engineers, operations teams, and SaaS product teams who want reliable uptime checks, correlated release context, and clean customer status pages in one place.',
   },
 ];
 

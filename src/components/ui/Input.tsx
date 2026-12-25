@@ -64,15 +64,16 @@ export const Input = React.forwardRef<HTMLInputElement, InputProps>(function Inp
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
           className={cn(
-            'w-full min-h-10 rounded-[var(--radius-md)] border bg-[var(--surface-elevated)] text-sm text-[var(--text-primary)]',
+            'w-full min-h-11 rounded-[var(--radius-md)] border bg-[var(--surface-input)] text-sm text-[var(--text-primary)]',
             'placeholder:text-[var(--text-muted)]',
             'transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
+            'focus:bg-[var(--surface-elevated)]',
             'disabled:opacity-60 disabled:bg-[var(--surface-subtle)] disabled:cursor-not-allowed',
             error
               ? 'border-[var(--status-down)] focus:border-[var(--status-down)]'
               : 'border-[var(--border-default)] hover:border-[var(--border-strong)] focus:border-[var(--brand-primary)]',
-            leadingIcon ? 'pl-9' : 'pl-3',
-            trailingElement ? 'pr-10' : 'pr-3',
+            leadingIcon ? 'pl-9' : 'pl-3.5',
+            trailingElement ? 'pr-10' : 'pr-3.5',
             className
           )}
           {...props}

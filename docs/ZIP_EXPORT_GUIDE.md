@@ -30,6 +30,7 @@ If any of these exist in your downloaded ZIP (for example, local workspace runti
 - `dist/`, `build/`, `coverage/`
 - `data/`, `*.sqlite`, `*.sqlite-shm`, `*.sqlite-wal`, `*.db`
 - `public/assets/aistudio/` (unreferenced AI Studio paste artifact, if included)
+- `firebase-applet-config.json` (unused AI Studio workspace provisioning file, if included in ZIP)
 - `.aistudio/`, `.playwright-cli/`, `.vite/`
 - `*.tfstate`, `*.tfstate.*`, `*.tfvars` (except `*.tfvars.example`), `.terraform/`
 - Real API keys, AWS credentials, private keys (`*.pem`, `*.key`), or database passwords

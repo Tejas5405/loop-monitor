@@ -64,8 +64,9 @@ export const Select = React.forwardRef<HTMLSelectElement, SelectProps>(function 
           aria-invalid={error ? true : undefined}
           aria-describedby={describedBy}
           className={cn(
-            'w-full min-h-10 appearance-none rounded-[var(--radius-md)] border bg-[var(--surface-elevated)] pl-3 pr-9 text-sm text-[var(--text-primary)]',
+            'w-full min-h-11 appearance-none rounded-[var(--radius-md)] border bg-[var(--surface-input)] pl-3.5 pr-9 text-sm text-[var(--text-primary)]',
             'transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
+            'focus:bg-[var(--surface-elevated)]',
             'disabled:opacity-60 disabled:bg-[var(--surface-subtle)] disabled:cursor-not-allowed cursor-pointer',
             error
               ? 'border-[var(--status-down)] focus:border-[var(--status-down)]'

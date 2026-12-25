@@ -28,7 +28,7 @@ function runSqliteSchemaMigrations(db: DatabaseSync): void {
       id TEXT PRIMARY KEY,
       email TEXT NOT NULL UNIQUE,
       full_name TEXT NOT NULL,
-      password_hash TEXT NOT NULL,
+      password_hash TEXT,
       role TEXT NOT NULL DEFAULT 'user',
       status_page_slug TEXT NOT NULL UNIQUE,
       status_page_title TEXT NOT NULL,
@@ -36,6 +36,20 @@ function runSqliteSchemaMigrations(db: DatabaseSync): void {
       monitor_quota INTEGER NOT NULL DEFAULT 25,
       created_at INTEGER NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS user_identities (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL,
+      provider TEXT NOT NULL CHECK (provider IN ('google')),
+      provider_subject TEXT NOT NULL,
+      provider_email TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL,
+      UNIQUE (provider, provider_subject),
+      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS idx_user_identities_user_id ON user_identities(user_id);
+    CREATE INDEX IF NOT EXISTS idx_user_identities_provider_email ON user_identities(provider, provider_email);
 
     CREATE TABLE IF NOT EXISTS revoked_tokens (
       jti TEXT PRIMARY KEY,
@@ -160,6 +174,52 @@ function runSqliteSchemaMigrations(db: DatabaseSync): void {
     );
     CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_received_at ON webhook_deliveries(received_at);
   `);
+
+  // Non-destructive upgrade for existing SQLite databases where users.password_hash was NOT NULL
+  const userColumns = db.prepare('PRAGMA table_info(users)').all() as Array<{
+    name: string;
+    notnull: number;
+  }>;
+  const passwordCol = userColumns.find((col) => col.name === 'password_hash');
+  if (passwordCol && Number(passwordCol.notnull) === 1) {
+    db.exec('PRAGMA foreign_keys = OFF;');
+    db.exec('BEGIN IMMEDIATE;');
+    try {
+      db.exec(`
+        CREATE TABLE users_new (
+          id TEXT PRIMARY KEY,
+          email TEXT NOT NULL UNIQUE,
+          full_name TEXT NOT NULL,
+          password_hash TEXT,
+          role TEXT NOT NULL DEFAULT 'user',
+          status_page_slug TEXT NOT NULL UNIQUE,
+          status_page_title TEXT NOT NULL,
+          webhook_secret TEXT NOT NULL,
+          monitor_quota INTEGER NOT NULL DEFAULT 25,
+          created_at INTEGER NOT NULL
+        );
+
+        INSERT INTO users_new
+          (id, email, full_name, password_hash, role, status_page_slug, status_page_title, webhook_secret, monitor_quota, created_at)
+        SELECT
+          id, email, full_name, password_hash, role, status_page_slug, status_page_title, webhook_secret, monitor_quota, created_at
+        FROM users;
+
+        DROP TABLE users;
+        ALTER TABLE users_new RENAME TO users;
+      `);
+      db.exec('COMMIT;');
+    } catch (err) {
+      db.exec('ROLLBACK;');
+      db.exec('PRAGMA foreign_keys = ON;');
+      throw err;
+    }
+    db.exec('PRAGMA foreign_keys = ON;');
+    const fkIssues = db.prepare('PRAGMA foreign_key_check;').all();
+    if (fkIssues.length > 0) {
+      throw new Error('SQLite foreign key integrity check failed after users table migration.');
+    }
+  }
 }
 
 export function createSqliteAdapter(dbPath: string): DbAdapter {

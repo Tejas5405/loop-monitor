@@ -16,6 +16,7 @@ export interface ValidatedAppConfig {
   enableEmbeddedWorker: boolean;
   allowedOrigins: string[];
   databaseDialect: 'postgres' | 'sqlite';
+  googleClientId: string | null;
   warnings: string[];
 }
 
@@ -157,6 +158,25 @@ export function validateStartupConfig(
     }
   }
 
+  const rawGoogleClientId =
+    env.GOOGLE_CLIENT_ID?.trim() || env.VITE_GOOGLE_CLIENT_ID?.trim() || '';
+  const googleClientId = rawGoogleClientId.length > 0 ? rawGoogleClientId : null;
+  if (googleClientId && isPlaceholderValue(googleClientId)) {
+    if (isProduction) {
+      throw new Error(
+        'GOOGLE_CLIENT_ID appears to be a placeholder value. Unset it or provide a real Google OAuth Web Client ID.'
+      );
+    }
+    warnings.push(
+      'GOOGLE_CLIENT_ID appears to be a placeholder value; Google Sign-In will fail until configured.'
+    );
+  }
+  if (!googleClientId && role === 'api') {
+    warnings.push(
+      'GOOGLE_CLIENT_ID is unset; Google Sign-In is disabled while email/password authentication remains active.'
+    );
+  }
+
   if (!env.SMTP_HOST?.trim()) {
     warnings.push('SMTP_HOST is unset; alert notifications will be logged as structured stdout events.');
   }
@@ -169,6 +189,7 @@ export function validateStartupConfig(
     enableEmbeddedWorker,
     allowedOrigins,
     databaseDialect: dbConfig.dialect,
+    googleClientId,
     warnings,
   };
 }

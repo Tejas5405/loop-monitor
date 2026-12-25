@@ -41,7 +41,7 @@ async function main() {
   assert(ready.ok, `GET /api/health/ready returned HTTP ${ready.status}`);
   const readyJson = await ready.json();
   assert(readyJson.status === 'ready' && readyJson.database === 'connected', 'API readiness check failed');
-  console.log(`[PASS] GET /api/health/ready OK (dialect=${readyJson.dialect}, workerMode=${readyJson.worker?.mode ?? 'unknown'})`);
+  console.log(`[PASS] GET /api/health/ready OK (database=${readyJson.database}, workerMode=${readyJson.worker?.mode ?? 'unknown'})`);
 
   // 3. OpenAPI
   const openapi = await fetch(`${BASE_URL}/api/openapi.json`);

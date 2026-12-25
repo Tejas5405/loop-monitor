@@ -9,11 +9,11 @@ export interface CardProps extends React.HTMLAttributes<HTMLDivElement> {
 
 const variantClasses: Record<CardVariant, string> = {
   default:
-    'bg-[var(--surface-elevated)] border border-[var(--border-subtle)]',
+    'bg-[var(--surface-elevated)] border border-[var(--border-subtle)] transition-[border-color,box-shadow] duration-[var(--duration-base)] ease-[var(--ease-standard)]',
   elevated:
-    'bg-[var(--surface-elevated)] border border-[var(--border-subtle)] shadow-[var(--shadow-sm)]',
+    'bg-[var(--surface-elevated)] border border-[var(--border-subtle)] shadow-[var(--shadow-sm)] transition-[border-color,box-shadow] duration-[var(--duration-base)] ease-[var(--ease-standard)]',
   interactive:
-    'bg-[var(--surface-elevated)] border border-[var(--border-subtle)] shadow-[var(--shadow-xs)] transition-all duration-[var(--duration-fast)] ease-[var(--ease-standard)] hover:border-[var(--border-strong)] hover:shadow-[var(--shadow-md)]',
+    'bg-[var(--surface-elevated)] border border-[var(--border-subtle)] shadow-[var(--shadow-xs)] transition-[transform,border-color,box-shadow] duration-[var(--duration-base)] ease-[var(--ease-standard)] hover:-translate-y-0.5 hover:border-[var(--border-strong)] hover:shadow-[var(--shadow-md)]',
 };
 
 export function Card({ variant = 'default', className, ...props }: CardProps) {

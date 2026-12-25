@@ -301,10 +301,10 @@ export async function resolveAndValidateHost(
   let resolved: Array<{ address: string; family: number }>;
   try {
     resolved = await lookupFn(cleanHost);
-  } catch (err) {
+  } catch {
     return {
       valid: false,
-      reason: `DNS resolution failed for ${cleanHost}: ${err instanceof Error ? err.message : 'unknown error'}`,
+      reason: `DNS resolution failed for ${cleanHost}. Verify the domain name and DNS records.`,
       addresses: [],
     };
   }
@@ -523,14 +523,26 @@ export async function performSafeHttpProbe(
         securityBlocked: false,
       };
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Network request failed';
-      const isTimeout = msg.toLowerCase().includes('timed out') || msg.toLowerCase().includes('timeout');
+      const rawMsg = err instanceof Error ? err.message.toLowerCase() : '';
+      const isTimeout = rawMsg.includes('timed out') || rawMsg.includes('timeout') || rawMsg.includes('etimedout');
+      let safeMessage = 'Unable to reach target endpoint.';
+      if (isTimeout) {
+        safeMessage = `Request timed out after ${timeoutMs}ms.`;
+      } else if (rawMsg.includes('econnrefused')) {
+        safeMessage = 'Connection refused by target endpoint.';
+      } else if (rawMsg.includes('econnreset') || rawMsg.includes('socket hang up')) {
+        safeMessage = 'Connection closed unexpectedly by target endpoint.';
+      } else if (rawMsg.includes('cert') || rawMsg.includes('tls') || rawMsg.includes('ssl')) {
+        safeMessage = 'TLS certificate verification failed.';
+      } else if (rawMsg.includes('enotfound') || rawMsg.includes('eai_again')) {
+        safeMessage = 'Host address could not be resolved.';
+      }
       return {
         ok: false,
         statusCode: null,
         latencyMs: Math.round(performance.now() - start),
         errorType: isTimeout ? 'TIMEOUT' : 'NETWORK_ERROR',
-        errorMessage: msg,
+        errorMessage: safeMessage,
         resolvedIp: lastIp,
         redirectCount,
         securityBlocked: false,

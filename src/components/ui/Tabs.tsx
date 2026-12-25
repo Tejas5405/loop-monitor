@@ -1,10 +1,13 @@
 import React, { createContext, useContext, useId, useMemo, useRef, useState } from 'react';
 import { cn } from './cn';
 
+export type TabsVariant = 'underline' | 'pill';
+
 interface TabsContextValue {
   activeValue: string;
   setActiveValue: (value: string) => void;
   baseId: string;
+  variant: TabsVariant;
   registerTrigger: (value: string, el: HTMLButtonElement | null) => void;
   getTriggerOrder: () => string[];
   focusTrigger: (value: string) => void;
@@ -22,6 +25,8 @@ export interface TabsProps {
   value?: string;
   defaultValue?: string;
   onValueChange?: (value: string) => void;
+  variant?: TabsVariant;
+  fullWidth?: boolean;
   className?: string;
   children: React.ReactNode;
 }
@@ -30,6 +35,8 @@ export function Tabs({
   value,
   defaultValue = '',
   onValueChange,
+  variant = 'underline',
+  fullWidth = true,
   className,
   children,
 }: TabsProps) {
@@ -46,6 +53,7 @@ export function Tabs({
         onValueChange?.(next);
       },
       baseId,
+      variant,
       registerTrigger: (tabValue, el) => {
         if (el) {
           triggersRef.current.set(tabValue, el);
@@ -61,12 +69,12 @@ export function Tabs({
         triggersRef.current.get(tabValue)?.focus();
       },
     }),
-    [activeValue, baseId, onValueChange, value]
+    [activeValue, baseId, onValueChange, value, variant]
   );
 
   return (
     <TabsContext.Provider value={ctx}>
-      <div className={cn('w-full', className)}>{children}</div>
+      <div className={cn(fullWidth ? 'w-full' : 'w-fit max-w-full', className)}>{children}</div>
     </TabsContext.Provider>
   );
 }
@@ -76,12 +84,15 @@ export interface TabsListProps extends React.HTMLAttributes<HTMLDivElement> {
 }
 
 export function TabsList({ label, className, children, ...props }: TabsListProps) {
+  const { variant } = useTabsContext();
   return (
     <div
       role="tablist"
       aria-label={label}
       className={cn(
-        'inline-flex max-w-full overflow-x-auto items-center gap-1 border-b border-[var(--border-subtle)]',
+        variant === 'pill'
+          ? 'inline-flex max-w-full overflow-x-auto items-center gap-1 rounded-[var(--radius-md)] bg-[var(--surface-subtle)] border border-[var(--border-subtle)] p-1'
+          : 'inline-flex max-w-full overflow-x-auto items-center gap-1 border-b border-[var(--border-subtle)]',
         className
       )}
       {...props}
@@ -104,7 +115,7 @@ export function TabsTrigger({
   onClick,
   ...props
 }: TabsTriggerProps) {
-  const { activeValue, setActiveValue, baseId, registerTrigger, getTriggerOrder, focusTrigger } =
+  const { activeValue, setActiveValue, baseId, variant, registerTrigger, getTriggerOrder, focusTrigger } =
     useTabsContext();
   const isActive = activeValue === value;
 
@@ -144,12 +155,22 @@ export function TabsTrigger({
       }}
       onKeyDown={handleKeyDown}
       className={cn(
-        'relative inline-flex items-center justify-center gap-2 min-h-10 px-3.5 text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer',
-        'border-b-2 -mb-px transition-colors duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
+        'relative inline-flex items-center justify-center gap-2 text-xs sm:text-sm font-medium whitespace-nowrap shrink-0 cursor-pointer',
+        'transition-all duration-[var(--duration-fast)] ease-[var(--ease-standard)]',
         'disabled:opacity-50 disabled:cursor-not-allowed',
-        isActive
-          ? 'border-[var(--brand-primary)] text-[var(--text-primary)]'
-          : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]',
+        variant === 'pill'
+          ? cn(
+              'min-h-8.5 px-3.5 rounded-[var(--radius-sm)]',
+              isActive
+                ? 'bg-[var(--surface-elevated)] text-[var(--text-primary)] font-semibold shadow-[var(--shadow-xs)] border border-[var(--border-subtle)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] border border-transparent'
+            )
+          : cn(
+              'min-h-10 px-3.5 border-b-2 -mb-px',
+              isActive
+                ? 'border-[var(--accent-signal)] text-[var(--text-primary)] font-semibold'
+                : 'border-transparent text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)]'
+            ),
         className
       )}
       {...props}
@@ -173,7 +194,10 @@ export function TabsContent({ value, className, children, ...props }: TabsConten
       id={`${baseId}-panel-${value}`}
       aria-labelledby={`${baseId}-tab-${value}`}
       tabIndex={0}
-      className={cn('mt-4 focus:outline-none', className)}
+      className={cn(
+        'mt-4 loop-scale-in rounded-[var(--radius-sm)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring)]',
+        className
+      )}
       {...props}
     >
       {children}

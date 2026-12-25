@@ -52,11 +52,14 @@ async function main() {
         });
         res.end(body);
       } catch (err) {
+        logStructured('error', 'loop-worker', 'health_check_failed', {
+          error: err instanceof Error ? err.message : 'Database check failed',
+        });
         res.writeHead(503, { 'Content-Type': 'application/json; charset=utf-8' });
         res.end(
           JSON.stringify({
             status: 'not_ready',
-            error: err instanceof Error ? err.message : 'Database check failed',
+            error: 'Service dependencies are not ready.',
           })
         );
       }
@@ -90,8 +93,11 @@ async function main() {
           })
         );
       } catch (err) {
+        logStructured('error', 'loop-worker', 'metrics_collection_failed', {
+          error: err instanceof Error ? err.message : 'unknown error',
+        });
         res.writeHead(500, { 'Content-Type': 'text/plain; charset=utf-8' });
-        res.end(`# error collecting metrics: ${err instanceof Error ? err.message : 'unknown'}\n`);
+        res.end('# metrics temporarily unavailable\n');
       }
       return;
     }

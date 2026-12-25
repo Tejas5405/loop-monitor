@@ -19,6 +19,7 @@ export interface DropdownMenuProps {
     'aria-controls'?: string;
     ref?: React.Ref<HTMLButtonElement>;
   }>;
+  header?: React.ReactNode;
   items: DropdownMenuItem[];
   align?: 'left' | 'right';
   label?: string;
@@ -27,6 +28,7 @@ export interface DropdownMenuProps {
 
 export function DropdownMenu({
   trigger,
+  header,
   items,
   align = 'right',
   label = 'Menu options',
@@ -130,11 +132,16 @@ export function DropdownMenu({
           aria-label={label}
           onKeyDown={handleMenuKeyDown}
           className={cn(
-            'absolute top-full mt-1.5 min-w-48 z-[var(--z-dropdown)] rounded-[var(--radius-lg)]',
+            'absolute top-full mt-2 min-w-52 z-[var(--z-dropdown)] rounded-[var(--radius-lg)]',
             'border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-1.5 shadow-[var(--shadow-md)]',
             align === 'right' ? 'right-0' : 'left-0'
           )}
         >
+          {header ? (
+            <div className="px-3 py-2 mb-1 border-b border-[var(--border-subtle)]">
+              {header}
+            </div>
+          ) : null}
           {items.map((item, idx) => (
             <button
               key={item.id}

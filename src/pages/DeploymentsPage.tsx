@@ -1,14 +1,52 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
-import { ApiError, apiFetch } from '../api';
-import { EmptyState, formatDateTime, SkeletonRows, StatusLabel } from '../components/ui';
+import { Rocket, ShieldCheck } from 'lucide-react';
+import { apiFetch } from '../api';
+import {
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  EmptyState,
+  ErrorPanel,
+  formatDateTime,
+  Input,
+  PageHeader,
+  Select,
+  SkeletonRows,
+  StatusLabel,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Tabs,
+  TabsContent,
+  TabsList,
+  TabsTrigger,
+  useToast,
+} from '../components/ui';
+import { classifyApiError, validateDeploymentFields } from '../utils/ux';
 import type { Deployment, Monitor } from '../types';
 
-export function DeploymentsPage() {
+interface DeploymentsPageProps {
+  onNavigate?: (path: string) => void;
+}
+
+const RESULT_OPTIONS = [
+  { value: 'success', label: 'Success' },
+  { value: 'failed', label: 'Failed' },
+  { value: 'in_progress', label: 'In progress' },
+  { value: 'rolled_back', label: 'Rolled back' },
+];
+
+export function DeploymentsPage({ onNavigate }: DeploymentsPageProps) {
+  const [activeTab, setActiveTab] = useState('history');
   const [deployments, setDeployments] = useState<Deployment[]>([]);
   const [monitors, setMonitors] = useState<Monitor[]>([]);
   const [loading, setLoading] = useState(true);
-  const [showForm, setShowForm] = useState(false);
 
   const [appName, setAppName] = useState('loop-api');
   const [environment, setEnvironment] = useState('production');
@@ -19,11 +57,14 @@ export function DeploymentsPage() {
   const [notes, setNotes] = useState('');
 
   const [submitting, setSubmitting] = useState(false);
+  const [testingMode, setTestingMode] = useState<'valid' | 'tampered' | 'replay' | null>(null);
   const [webhookStatus, setWebhookStatus] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [errorObj, setErrorObj] = useState<unknown>(null);
+  const { toast } = useToast();
 
   const load = useCallback(async () => {
-    setError(null);
+    setErrorObj(null);
     try {
       const [dRes, mRes] = await Promise.all([
         apiFetch<{ deployments: Deployment[] }>('/api/deployments'),
@@ -32,7 +73,7 @@ export function DeploymentsPage() {
       setDeployments(dRes.deployments);
       setMonitors(mRes.monitors);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to load deployments.');
+      setErrorObj(err);
     } finally {
       setLoading(false);
     }
@@ -44,8 +85,30 @@ export function DeploymentsPage() {
 
   async function handleRecord(e: React.FormEvent) {
     e.preventDefault();
+    if (submitting) return;
+    setErrorObj(null);
+
+    const validation = validateDeploymentFields({ appName, environment, version, commitSha });
+    setFieldErrors(validation);
+    if (Object.keys(validation).length > 0) {
+      const firstId = validation.appName
+        ? 'dep-app-name'
+        : validation.environment
+          ? 'dep-env'
+          : validation.version
+            ? 'dep-version'
+            : 'dep-sha';
+      document.getElementById(firstId)?.focus();
+      toast({
+        title: 'Check deployment fields',
+        description: 'Fix the inline validation errors before saving.',
+        variant: 'warning',
+        dedupeKey: 'dep-validation-err',
+      });
+      return;
+    }
+
     setSubmitting(true);
-    setError(null);
     try {
       await apiFetch('/api/deployments', {
         method: 'POST',
@@ -59,19 +122,29 @@ export function DeploymentsPage() {
           notes: notes.trim() || null,
         }),
       });
-      setShowForm(false);
       setNotes('');
+      setFieldErrors({});
       await load();
+      setActiveTab('history');
+      toast({
+        title: 'Deployment registered',
+        description: `${appName.trim()} ${version.trim()} logged in ${environment.trim()}.`,
+        variant: 'success',
+      });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to record deployment.');
+      setErrorObj(err);
+      const classified = classifyApiError(err, { fallbackMessage: 'Failed to record deployment.' });
+      toast({ title: 'Could not save deployment', description: classified.message, variant: 'error' });
     } finally {
       setSubmitting(false);
     }
   }
 
   async function handleWebhookTest(mode: 'valid' | 'tampered' | 'replay') {
+    if (testingMode !== null) return;
+    setTestingMode(mode);
     setWebhookStatus(null);
-    setError(null);
+    setErrorObj(null);
     try {
       const signed = await apiFetch<{ rawBody: string; headers: Record<string, string> }>(
         '/api/webhooks/github/sign-preview',
@@ -110,196 +183,370 @@ export function DeploymentsPage() {
           headers,
           body: signed.rawBody,
         });
+        const blocked = replayRes.status >= 400 && replayRes.status < 500;
         setWebhookStatus(
-          `First delivery: HTTP ${firstRes.status} · Replayed duplicate delivery: HTTP ${replayRes.status} (replay blocked).`
+          `First delivery: HTTP ${firstRes.status} · Replayed duplicate delivery: HTTP ${replayRes.status} (${blocked ? 'replay blocked' : 'unexpected result'}).`
         );
+        toast({
+          title: blocked ? 'Replay guard verified' : 'Unexpected replay result',
+          description: `Initial HTTP ${firstRes.status}, replay HTTP ${replayRes.status}.`,
+          variant: blocked ? 'success' : 'warning',
+        });
       } else {
         const payload = await firstRes.json();
+        const rejectedAsExpected = mode === 'tampered' && !firstRes.ok;
         setWebhookStatus(
           firstRes.ok
             ? `Signed webhook accepted (HTTP ${firstRes.status}) · Delivery ${String(payload.deliveryId).slice(0, 8)}`
-            : `Webhook rejected as expected (HTTP ${firstRes.status}): ${payload.error}`
+            : `Webhook rejected (HTTP ${firstRes.status}): ${payload.error}`
         );
+        toast({
+          title:
+            mode === 'valid'
+              ? firstRes.ok
+                ? 'Signed webhook accepted'
+                : 'Signed webhook rejected'
+              : rejectedAsExpected
+                ? 'Invalid signature rejected'
+                : 'Signature check unexpected',
+          description: firstRes.ok
+            ? `Delivery ${String(payload.deliveryId).slice(0, 8)} verified.`
+            : String(payload.error || `HTTP ${firstRes.status}`),
+          variant: (mode === 'valid' && firstRes.ok) || rejectedAsExpected ? 'success' : 'warning',
+        });
       }
       await load();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Webhook test failed.');
+      setErrorObj(err);
+      const classified = classifyApiError(err, { fallbackMessage: 'Webhook test failed.' });
+      toast({ title: 'Webhook test failed', description: classified.message, variant: 'error' });
+    } finally {
+      setTestingMode(null);
     }
   }
 
+  const monitorOptions = [
+    { value: '', label: 'None (unlinked)' },
+    ...monitors.map((m) => ({ value: m.id, label: m.name })),
+  ];
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight">Deployments</h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Track releases and verify GitHub Actions HMAC-SHA256 deployment webhooks.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => setShowForm((v) => !v)}
-          className="self-start sm:self-auto px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md whitespace-nowrap"
-        >
-          {showForm ? 'Close form' : 'Record deployment'}
-        </button>
-      </div>
+      <PageHeader
+        title="Deployments"
+        description="Track releases alongside monitor health and verify GitHub Actions HMAC-SHA256 webhooks."
+        actions={
+          <Button variant="primary" size="sm" onClick={() => setActiveTab('register')}>
+            <Rocket className="w-4 h-4" aria-hidden="true" />
+            <span>Register Deployment</span>
+          </Button>
+        }
+      />
 
-      {error ? (
-        <div role="alert" className="px-4 py-3 text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-md">
-          {error}
-        </div>
+      {errorObj ? (
+        <ErrorPanel apiError={errorObj} onRetry={() => void load()} />
       ) : null}
 
-      {showForm ? (
-        <form
-          onSubmit={handleRecord}
-          className="p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg space-y-4"
-        >
-          <h2 className="text-base font-semibold">Log a deployment event</h2>
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-            <div>
-              <label htmlFor="dep-app" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">App name</label>
-              <input id="dep-app" required value={appName} onChange={(e) => setAppName(e.target.value)} className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md" />
-            </div>
-            <div>
-              <label htmlFor="dep-env" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Environment</label>
-              <input id="dep-env" required value={environment} onChange={(e) => setEnvironment(e.target.value)} className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md" />
-            </div>
-            <div>
-              <label htmlFor="dep-ver" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Version</label>
-              <input id="dep-ver" required value={version} onChange={(e) => setVersion(e.target.value)} className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md" />
-            </div>
-            <div>
-              <label htmlFor="dep-sha" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Commit SHA</label>
-              <input id="dep-sha" required value={commitSha} onChange={(e) => setCommitSha(e.target.value)} className="w-full px-3 py-2 text-sm font-mono bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md" />
-            </div>
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label htmlFor="dep-result" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Result</label>
-              <select id="dep-result" value={result} onChange={(e) => setResult(e.target.value as Deployment['result'])} className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md">
-                <option value="success">Success</option>
-                <option value="failed">Failed</option>
-                <option value="in_progress">In progress</option>
-                <option value="rolled_back">Rolled back</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="dep-mon" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Associated monitor</label>
-              <select id="dep-mon" value={monitorId} onChange={(e) => setMonitorId(e.target.value)} className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md">
-                <option value="">None</option>
-                {monitors.map((m) => (
-                  <option key={m.id} value={m.id}>{m.name}</option>
-                ))}
-              </select>
-            </div>
-          </div>
-          <div>
-            <label htmlFor="dep-notes" className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Notes</label>
-            <input id="dep-notes" value={notes} onChange={(e) => setNotes(e.target.value)} placeholder="Optional release summary" className="w-full px-3 py-2 text-sm bg-white dark:bg-slate-950 border border-slate-300 dark:border-slate-700 rounded-md" />
-          </div>
-          <div className="flex justify-end">
-            <button type="submit" disabled={submitting} className="px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md">
-              {submitting ? 'Saving...' : 'Save deployment'}
-            </button>
-          </div>
-        </form>
-      ) : null}
+      <Tabs value={activeTab} onValueChange={setActiveTab}>
+        <TabsList label="Deployments sections">
+          <TabsTrigger value="history">
+            Deployment History{' '}
+            <span className="font-mono text-xs text-[var(--text-muted)] tabular-nums">
+              {deployments.length}
+            </span>
+          </TabsTrigger>
+          <TabsTrigger value="register">Register Deployment</TabsTrigger>
+          <TabsTrigger value="github">GitHub Integration</TabsTrigger>
+        </TabsList>
 
-      {/* Webhook Verification Controls */}
-      <section className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg space-y-3">
-        <div className="flex items-start justify-between gap-4 flex-wrap">
-          <div>
-            <h2 className="text-sm font-semibold flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-blue-600 dark:text-blue-400" />
-              GitHub Actions webhook verification
-            </h2>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Endpoint <span className="font-mono">POST /api/webhooks/github</span> validates HMAC-SHA256 signatures, ±300s timestamp skew, and delivery ID uniqueness.
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              type="button"
-              onClick={() => void handleWebhookTest('valid')}
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
-            >
-              Send signed test
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleWebhookTest('tampered')}
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
-            >
-              Test invalid signature
-            </button>
-            <button
-              type="button"
-              onClick={() => void handleWebhookTest('replay')}
-              className="px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md"
-            >
-              Test replay guard
-            </button>
-          </div>
-        </div>
-        {webhookStatus ? (
-          <p className="text-xs font-mono text-slate-700 dark:text-slate-300 pt-2 border-t border-slate-200 dark:border-slate-800">
-            {webhookStatus}
-          </p>
-        ) : null}
-      </section>
+        <TabsContent value="history">
+          {loading ? (
+            <SkeletonRows rows={4} />
+          ) : deployments.length === 0 ? (
+            <EmptyState
+              icon={<Rocket className="w-5 h-5" aria-hidden="true" />}
+              title="No deployments recorded yet"
+              description="Register a release manually or send a signed webhook from the GitHub Integration tab."
+              action={
+                <>
+                  <Button variant="primary" onClick={() => setActiveTab('register')}>
+                    Register Deployment
+                  </Button>
+                  <Button variant="outline" onClick={() => setActiveTab('github')}>
+                    GitHub Integration
+                  </Button>
+                </>
+              }
+            />
+          ) : (
+            <>
+              <div className="hidden md:block">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="hover:bg-transparent">
+                      <TableHead>Application</TableHead>
+                      <TableHead>Version / Commit</TableHead>
+                      <TableHead>Environment</TableHead>
+                      <TableHead>Result</TableHead>
+                      <TableHead>Source</TableHead>
+                      <TableHead align="right">Deployed</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {deployments.map((d) => (
+                      <TableRow key={d.id}>
+                        <TableCell>
+                          <p className="font-semibold text-[var(--text-primary)]">{d.app_name}</p>
+                          {d.monitor_id && d.monitor_name && onNavigate ? (
+                            <button
+                              type="button"
+                              onClick={() => onNavigate(`/monitors/${d.monitor_id}`)}
+                              className="text-xs text-[var(--brand-primary)] hover:underline cursor-pointer"
+                            >
+                              {d.monitor_name}
+                            </button>
+                          ) : (
+                            <p className="text-xs text-[var(--text-muted)]">
+                              {d.monitor_name || 'Unlinked'}
+                            </p>
+                          )}
+                        </TableCell>
+                        <TableCell className="font-mono text-xs text-[var(--text-primary)]">
+                          {d.version} · {d.commit_sha.slice(0, 7)}
+                        </TableCell>
+                        <TableCell className="text-xs text-[var(--text-secondary)]">
+                          {d.environment}
+                        </TableCell>
+                        <TableCell>
+                          <StatusLabel status={d.result} />
+                        </TableCell>
+                        <TableCell className="text-xs text-[var(--text-muted)]">
+                          {d.source === 'github_webhook' ? 'GitHub Webhook' : 'Manual'}
+                        </TableCell>
+                        <TableCell align="right" className="text-xs text-[var(--text-muted)] tabular-nums whitespace-nowrap">
+                          {formatDateTime(d.deployed_at)}
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </div>
 
-      {loading ? (
-        <SkeletonRows rows={4} />
-      ) : deployments.length === 0 ? (
-        <EmptyState
-          title="No deployments recorded yet"
-          description="Log a release manually or trigger a signed GitHub Actions webhook test above."
-        />
-      ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-xs font-medium text-slate-500 dark:text-slate-400">
-                  <th className="px-5 py-3">Application</th>
-                  <th className="px-5 py-3">Version / Commit</th>
-                  <th className="px-5 py-3">Environment</th>
-                  <th className="px-5 py-3">Result</th>
-                  <th className="px-5 py-3">Source</th>
-                  <th className="px-5 py-3 text-right">Deployed</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+              <div className="md:hidden space-y-3">
                 {deployments.map((d) => (
-                  <tr key={d.id}>
-                    <td className="px-5 py-3">
-                      <p className="font-medium text-slate-900 dark:text-white">{d.app_name}</p>
-                      <p className="text-xs text-slate-500">{d.monitor_name || 'Unlinked'}</p>
-                    </td>
-                    <td className="px-5 py-3 font-mono text-xs">
-                      {d.version} · {d.commit_sha.slice(0, 7)}
-                    </td>
-                    <td className="px-5 py-3 text-xs text-slate-600 dark:text-slate-400">
-                      {d.environment}
-                    </td>
-                    <td className="px-5 py-3">
+                  <Card key={d.id} className="p-4 space-y-2">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm text-[var(--text-primary)] truncate">
+                          {d.app_name}
+                        </p>
+                        <p className="text-xs font-mono text-[var(--text-muted)] mt-0.5">
+                          {d.version} · {d.commit_sha.slice(0, 7)}
+                        </p>
+                      </div>
                       <StatusLabel status={d.result} />
-                    </td>
-                    <td className="px-5 py-3 text-xs text-slate-500">
-                      {d.source === 'github_webhook' ? 'GitHub Webhook' : 'Manual'}
-                    </td>
-                    <td className="px-5 py-3 text-right text-xs tabular-nums text-slate-500 whitespace-nowrap">
-                      {formatDateTime(d.deployed_at)}
-                    </td>
-                  </tr>
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-[var(--text-muted)] pt-2 border-t border-[var(--border-subtle)]">
+                      <span>
+                        {d.environment} · {d.source === 'github_webhook' ? 'Webhook' : 'Manual'}
+                      </span>
+                      <span className="tabular-nums">{formatDateTime(d.deployed_at)}</span>
+                    </div>
+                  </Card>
                 ))}
-              </tbody>
-            </table>
+              </div>
+            </>
+          )}
+        </TabsContent>
+
+        <TabsContent value="register">
+          <Card className="max-w-2xl">
+            <CardHeader>
+              <CardTitle>Register deployment</CardTitle>
+              <CardDescription>
+                Manually record a release event so it appears alongside monitor incidents.
+              </CardDescription>
+            </CardHeader>
+            <form onSubmit={handleRecord} noValidate>
+              <CardContent className="space-y-4">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Input
+                    id="dep-app-name"
+                    label="Application name"
+                    required
+                    value={appName}
+                    onChange={(e) => {
+                      setAppName(e.target.value);
+                      if (fieldErrors.appName) setFieldErrors((p) => ({ ...p, appName: '' }));
+                    }}
+                    error={fieldErrors.appName || undefined}
+                    placeholder="loop-api"
+                  />
+                  <Input
+                    id="dep-env"
+                    label="Environment"
+                    required
+                    value={environment}
+                    onChange={(e) => {
+                      setEnvironment(e.target.value);
+                      if (fieldErrors.environment) {
+                        setFieldErrors((p) => ({ ...p, environment: '' }));
+                      }
+                    }}
+                    error={fieldErrors.environment || undefined}
+                    placeholder="production"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Input
+                    id="dep-version"
+                    label="Version"
+                    required
+                    value={version}
+                    onChange={(e) => {
+                      setVersion(e.target.value);
+                      if (fieldErrors.version) setFieldErrors((p) => ({ ...p, version: '' }));
+                    }}
+                    error={fieldErrors.version || undefined}
+                    placeholder="v1.0.0"
+                    className="font-mono"
+                  />
+                  <Input
+                    id="dep-sha"
+                    label="Commit SHA"
+                    required
+                    value={commitSha}
+                    onChange={(e) => {
+                      setCommitSha(e.target.value);
+                      if (fieldErrors.commitSha) setFieldErrors((p) => ({ ...p, commitSha: '' }));
+                    }}
+                    error={fieldErrors.commitSha || undefined}
+                    placeholder="a1b2c3d4e5f6"
+                    helperText="7–40 hexadecimal characters"
+                    className="font-mono"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <Select
+                    label="Result"
+                    value={result}
+                    onChange={(e) => setResult(e.target.value as Deployment['result'])}
+                    options={RESULT_OPTIONS}
+                  />
+                  <Select
+                    label="Linked monitor"
+                    value={monitorId}
+                    onChange={(e) => setMonitorId(e.target.value)}
+                    options={monitorOptions}
+                  />
+                </div>
+                <Input
+                  label="Release notes"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
+                  placeholder="Optional summary of changes in this release"
+                />
+              </CardContent>
+              <div className="flex items-center justify-end gap-2 px-5 py-4 border-t border-[var(--border-subtle)] bg-[var(--surface-subtle)]/40 rounded-b-[var(--radius-lg)]">
+                <Button variant="outline" onClick={() => setActiveTab('history')}>
+                  Cancel
+                </Button>
+                <Button type="submit" variant="primary" loading={submitting}>
+                  Save deployment
+                </Button>
+              </div>
+            </form>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="github">
+          <div className="space-y-6 max-w-3xl">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <ShieldCheck className="w-5 h-5 text-[var(--brand-primary)]" aria-hidden="true" />
+                  <span>GitHub Actions webhook integration</span>
+                </CardTitle>
+                <CardDescription>
+                  Send signed deployment events directly from CI/CD pipelines.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4 text-sm text-[var(--text-secondary)]">
+                <div className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/60 p-4 space-y-2 text-xs">
+                  <p>
+                    <span className="font-semibold text-[var(--text-primary)]">Endpoint:</span>{' '}
+                    <code className="font-mono text-[var(--text-primary)]">POST /api/webhooks/github</code>
+                  </p>
+                  <p>
+                    <span className="font-semibold text-[var(--text-primary)]">Signature header:</span>{' '}
+                    <code className="font-mono text-[var(--text-primary)]">X-Loop-Signature-256</code>{' '}
+                    (HMAC-SHA256 using your workspace signing secret from Settings)
+                  </p>
+                  <p>
+                    <span className="font-semibold text-[var(--text-primary)]">Replay protection:</span>{' '}
+                    Validates ±300s timestamp skew (<code className="font-mono">X-Loop-Timestamp</code>) and unique delivery IDs (<code className="font-mono">X-Loop-Delivery</code>).
+                  </p>
+                </div>
+
+                <div className="pt-2 flex flex-wrap gap-2">
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={testingMode === 'valid'}
+                    disabled={testingMode !== null}
+                    onClick={() => void handleWebhookTest('valid')}
+                  >
+                    Send signed test
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={testingMode === 'tampered'}
+                    disabled={testingMode !== null}
+                    onClick={() => void handleWebhookTest('tampered')}
+                  >
+                    Test invalid signature
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    loading={testingMode === 'replay'}
+                    disabled={testingMode !== null}
+                    onClick={() => void handleWebhookTest('replay')}
+                  >
+                    Test replay guard
+                  </Button>
+                </div>
+
+                {webhookStatus ? (
+                  <div
+                    role="status"
+                    className="rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-subtle)] px-4 py-3 text-xs font-mono text-[var(--text-primary)]"
+                  >
+                    {webhookStatus}
+                  </div>
+                ) : null}
+
+                <p className="text-xs text-[var(--text-muted)]">
+                  Manage or rotate your signing secret under{' '}
+                  {onNavigate ? (
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('/settings')}
+                      className="text-[var(--brand-primary)] hover:underline font-medium cursor-pointer"
+                    >
+                      Settings → Integrations
+                    </button>
+                  ) : (
+                    'Settings → Integrations'
+                  )}
+                  . Secrets are never exposed in webhook logs.
+                </p>
+              </CardContent>
+            </Card>
           </div>
-        </div>
-      )}
+        </TabsContent>
+      </Tabs>
     </div>
   );
 }

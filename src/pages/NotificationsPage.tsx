@@ -1,8 +1,55 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { RefreshCw, Send } from 'lucide-react';
-import { ApiError, apiFetch } from '../api';
-import { EmptyState, formatDateTime, SkeletonRows } from '../components/ui';
+import { Bell, CheckCircle2, FileText, Info, RefreshCw, Send, XCircle } from 'lucide-react';
+import { apiFetch } from '../api';
+import { classifyApiError } from '../utils/ux';
+import {
+  Button,
+  Card,
+  EmptyState,
+  ErrorPanel,
+  formatDateTime,
+  PageHeader,
+  SkeletonRows,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  useToast,
+} from '../components/ui';
 import type { NotificationItem } from '../types';
+
+function DeliveryStatus({ status }: { status: NotificationItem['delivery_status'] }) {
+  if (status === 'sent') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--status-up)] whitespace-nowrap">
+        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        Delivered
+      </span>
+    );
+  }
+  if (status === 'failed') {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--status-down)] whitespace-nowrap">
+        <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+        Failed
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] whitespace-nowrap">
+      <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+      Logged (dev)
+    </span>
+  );
+}
+
+function eventLabel(type: NotificationItem['event_type']): string {
+  if (type === 'service_down') return 'Service down';
+  if (type === 'service_recovered') return 'Recovered';
+  return 'Test alert';
+}
 
 export function NotificationsPage() {
   const [items, setItems] = useState<NotificationItem[]>([]);
@@ -10,10 +57,11 @@ export function NotificationsPage() {
   const [loading, setLoading] = useState(true);
   const [sending, setSending] = useState(false);
   const [retryingId, setRetryingId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [errorObj, setErrorObj] = useState<unknown>(null);
+  const { toast } = useToast();
 
   const load = useCallback(async () => {
-    setError(null);
+    setErrorObj(null);
     try {
       const res = await apiFetch<{ notifications: NotificationItem[]; smtpConfigured: boolean }>(
         '/api/notifications'
@@ -21,7 +69,7 @@ export function NotificationsPage() {
       setItems(res.notifications);
       setSmtpConfigured(res.smtpConfigured);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to load notifications.');
+      setErrorObj(err);
     } finally {
       setLoading(false);
     }
@@ -31,24 +79,65 @@ export function NotificationsPage() {
     void load();
   }, [load]);
 
+  function announceDelivery(notification: NotificationItem, isRetry: boolean) {
+    const prefix = isRetry ? 'Retry' : 'Test alert';
+    if (notification.delivery_status === 'sent') {
+      toast({
+        title: `${prefix} delivered`,
+        description: `Sent to ${notification.recipient_email}.`,
+        variant: 'success',
+      });
+    } else if (notification.delivery_status === 'failed') {
+      toast({
+        title: `${prefix} failed`,
+        description:
+          notification.error_message || 'Delivery attempt failed. Please try again shortly.',
+        variant: 'error',
+      });
+    } else {
+      toast({
+        title: `${prefix} recorded`,
+        description:
+          'Live email delivery is not enabled in this environment, so this alert was recorded in your history.',
+        variant: 'info',
+      });
+    }
+  }
+
   async function handleTestAlert() {
+    if (sending) return;
     setSending(true);
-    setError(null);
+    setErrorObj(null);
     try {
-      await apiFetch('/api/notifications/test', { method: 'POST' });
+      const res = await apiFetch<{ notification: NotificationItem }>('/api/notifications/test', {
+        method: 'POST',
+      });
       await load();
+      announceDelivery(res.notification, false);
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to send test alert.');
+      setErrorObj(err);
+      const classified = classifyApiError(err, { fallbackMessage: 'Failed to send test alert.' });
+      toast({ title: 'Test alert failed', description: classified.message, variant: 'error' });
     } finally {
       setSending(false);
     }
   }
 
-  async function handleRetry(id: string) {
-    setRetryingId(id);
+  async function handleRetry(item: NotificationItem) {
+    if (retryingId) return;
+    setRetryingId(item.id);
+    setErrorObj(null);
     try {
-      await apiFetch(`/api/notifications/${id}/retry`, { method: 'POST' });
+      const res = await apiFetch<{ notification: NotificationItem }>(
+        `/api/notifications/${item.id}/retry`,
+        { method: 'POST' }
+      );
       await load();
+      announceDelivery(res.notification, true);
+    } catch (err) {
+      setErrorObj(err);
+      const classified = classifyApiError(err, { fallbackMessage: 'Retry failed.' });
+      toast({ title: 'Retry failed', description: classified.message, variant: 'error' });
     } finally {
       setRetryingId(null);
     }
@@ -56,112 +145,156 @@ export function NotificationsPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight">Notifications</h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            Service-down alerts, recovery notifications, and delivery retry history.
-          </p>
-        </div>
-        <button
-          type="button"
-          disabled={sending}
-          onClick={() => void handleTestAlert()}
-          className="self-start sm:self-auto inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 disabled:opacity-60 rounded-md whitespace-nowrap"
-        >
-          <Send className="w-4 h-4" />
-          {sending ? 'Sending...' : 'Send test alert'}
-        </button>
-      </div>
+      <PageHeader
+        title="Notifications"
+        description="Service-down alerts, recovery messages, and delivery retry history."
+        actions={
+          <Button
+            variant="primary"
+            size="sm"
+            loading={sending}
+            onClick={() => void handleTestAlert()}
+          >
+            {!sending ? <Send className="w-3.5 h-3.5" aria-hidden="true" /> : null}
+            <span>{sending ? 'Sending...' : 'Send test alert'}</span>
+          </Button>
+        }
+      />
 
-      <div className="px-4 py-3 text-xs border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 rounded-md text-slate-600 dark:text-slate-400">
-        {smtpConfigured
-          ? 'SMTP credentials are configured. Alerts are delivered via your configured mail relay.'
-          : 'SMTP_HOST is not configured in this environment. Alerts are persisted here and written to structured server logs in development mode.'}
-      </div>
+      <Card
+        className={`p-4 flex items-start gap-3 text-xs ${
+          smtpConfigured
+            ? 'border-[var(--status-up-border)] bg-[var(--status-up-bg)] text-[var(--status-up)]'
+            : 'border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-[var(--text-secondary)]'
+        }`}
+        role="status"
+      >
+        <Info className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+        <p className="leading-5">
+          {smtpConfigured ? (
+            <>
+              <strong className="font-semibold">Email delivery active.</strong> Alerts are sent automatically to your account email address.
+            </>
+          ) : (
+            <>
+              <strong className="font-semibold text-[var(--text-primary)]">Email delivery is in preview mode.</strong>{' '}
+              Alerts are recorded in your history below and marked <strong>Logged</strong> instead of sent until email delivery is enabled for this workspace.
+            </>
+          )}
+        </p>
+      </Card>
 
-      {error ? (
-        <div role="alert" className="px-4 py-3 text-sm text-red-700 dark:text-red-300 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-900 rounded-md">
-          {error}
-        </div>
+      {errorObj ? (
+        <ErrorPanel apiError={errorObj} onRetry={() => void load()} />
       ) : null}
 
       {loading ? (
         <SkeletonRows rows={4} />
       ) : items.length === 0 ? (
         <EmptyState
-          title="No alerts sent yet"
+          icon={<Bell className="w-5 h-5" aria-hidden="true" />}
+          title="No alerts recorded yet"
           description="Service-down and recovery notifications appear automatically when incidents open or resolve."
+          action={
+            <Button variant="outline" loading={sending} onClick={() => void handleTestAlert()}>
+              <Send className="w-3.5 h-3.5" aria-hidden="true" />
+              Send test alert
+            </Button>
+          }
         />
       ) : (
-        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-xs font-medium text-slate-500 dark:text-slate-400">
-                  <th className="px-5 py-3">Subject</th>
-                  <th className="px-5 py-3">Event</th>
-                  <th className="px-5 py-3">Delivery</th>
-                  <th className="px-5 py-3 text-right">Attempts</th>
-                  <th className="px-5 py-3 text-right">Sent</th>
-                  <th className="px-5 py-3 text-right">Retry</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+        <>
+          <div className="hidden md:block">
+            <Table>
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead>Subject</TableHead>
+                  <TableHead>Event</TableHead>
+                  <TableHead>Delivery</TableHead>
+                  <TableHead align="right">Attempts</TableHead>
+                  <TableHead align="right">Last Attempt</TableHead>
+                  <TableHead align="right">Action</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
                 {items.map((n) => (
-                  <tr key={n.id}>
-                    <td className="px-5 py-3">
-                      <p className="font-medium text-slate-900 dark:text-white">{n.subject}</p>
-                      <p className="text-xs text-slate-500">{n.recipient_email}</p>
-                    </td>
-                    <td className="px-5 py-3 text-xs text-slate-600 dark:text-slate-400">
-                      {n.event_type === 'service_down'
-                        ? 'Service down'
-                        : n.event_type === 'service_recovered'
-                          ? 'Recovered'
-                          : 'Test alert'}
-                    </td>
-                    <td className="px-5 py-3 text-xs font-medium">
-                      <span
-                        className={
-                          n.delivery_status === 'sent'
-                            ? 'text-emerald-700 dark:text-emerald-400'
-                            : n.delivery_status === 'failed'
-                              ? 'text-red-700 dark:text-red-400'
-                              : 'text-slate-600 dark:text-slate-400'
-                        }
-                      >
-                        {n.delivery_status === 'sent'
-                          ? 'Delivered'
-                          : n.delivery_status === 'failed'
-                            ? 'Failed'
-                            : 'Logged (dev)'}
-                      </span>
-                    </td>
-                    <td className="px-5 py-3 text-right font-mono text-xs tabular-nums">
-                      {n.attempts}
-                    </td>
-                    <td className="px-5 py-3 text-right text-xs tabular-nums text-slate-500 whitespace-nowrap">
+                  <TableRow key={n.id}>
+                    <TableCell>
+                      <p className="font-semibold text-[var(--text-primary)]">{n.subject}</p>
+                      <p className="text-xs text-[var(--text-muted)]">{n.recipient_email}</p>
+                      {n.error_message ? (
+                        <p className="text-xs text-[var(--status-down)] mt-0.5 truncate max-w-[340px]">
+                          {n.error_message}
+                        </p>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="text-xs text-[var(--text-secondary)] whitespace-nowrap">
+                      {eventLabel(n.event_type)}
+                    </TableCell>
+                    <TableCell>
+                      <DeliveryStatus status={n.delivery_status} />
+                    </TableCell>
+                    <TableCell numeric>{n.attempts}</TableCell>
+                    <TableCell align="right" className="text-xs text-[var(--text-muted)] tabular-nums whitespace-nowrap">
                       {formatDateTime(n.last_attempt_at)}
-                    </td>
-                    <td className="px-5 py-3 text-right">
-                      <button
-                        type="button"
+                    </TableCell>
+                    <TableCell align="right">
+                      <Button
+                        variant="outline"
+                        size="sm"
                         disabled={retryingId === n.id}
-                        onClick={() => void handleRetry(n.id)}
+                        onClick={() => void handleRetry(n)}
                         aria-label={`Retry notification ${n.subject}`}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded"
                       >
-                        <RefreshCw className={`w-3 h-3 ${retryingId === n.id ? 'animate-spin' : ''}`} />
+                        <RefreshCw
+                          className={`w-3.5 h-3.5 ${retryingId === n.id ? 'animate-spin' : ''}`}
+                          aria-hidden="true"
+                        />
                         Retry
-                      </button>
-                    </td>
-                  </tr>
+                      </Button>
+                    </TableCell>
+                  </TableRow>
                 ))}
-              </tbody>
-            </table>
+              </TableBody>
+            </Table>
           </div>
-        </div>
+
+          <div className="md:hidden space-y-3">
+            {items.map((n) => (
+              <Card key={n.id} className="p-4 space-y-2.5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="font-semibold text-sm text-[var(--text-primary)]">{n.subject}</p>
+                    <p className="text-xs text-[var(--text-muted)] truncate mt-0.5">
+                      {n.recipient_email} · {eventLabel(n.event_type)}
+                    </p>
+                  </div>
+                  <DeliveryStatus status={n.delivery_status} />
+                </div>
+                {n.error_message ? (
+                  <p className="text-xs text-[var(--status-down)] break-words">{n.error_message}</p>
+                ) : null}
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-[var(--border-subtle)] text-xs text-[var(--text-muted)]">
+                  <span className="tabular-nums">
+                    {n.attempts} attempt{n.attempts === 1 ? '' : 's'} · {formatDateTime(n.last_attempt_at)}
+                  </span>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={retryingId === n.id}
+                    onClick={() => void handleRetry(n)}
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${retryingId === n.id ? 'animate-spin' : ''}`}
+                      aria-hidden="true"
+                    />
+                    Retry
+                  </Button>
+                </div>
+              </Card>
+            ))}
+          </div>
+        </>
       )}
     </div>
   );

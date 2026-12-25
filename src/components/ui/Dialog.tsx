@@ -1,6 +1,7 @@
 import React, { useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { X } from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
+import { Button } from './Button';
 import { cn } from './cn';
 
 export interface DialogProps {
@@ -12,6 +13,10 @@ export interface DialogProps {
   footer?: React.ReactNode;
   children: React.ReactNode;
   className?: string;
+  /** Prevents backdrop/Escape closing while a critical operation is in flight. */
+  closeDisabled?: boolean;
+  /** ARIA role override; defaults to 'dialog', use 'alertdialog' for confirmations. */
+  role?: 'dialog' | 'alertdialog';
 }
 
 const sizeClasses: Record<NonNullable<DialogProps['size']>, string> = {
@@ -32,11 +37,18 @@ export function Dialog({
   footer,
   children,
   className,
+  closeDisabled = false,
+  role = 'dialog',
 }: DialogProps) {
   const titleId = useId();
   const descriptionId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const onCloseRef = useRef(onClose);
+  const closeDisabledRef = useRef(closeDisabled);
+
+  onCloseRef.current = onClose;
+  closeDisabledRef.current = closeDisabled;
 
   useEffect(() => {
     if (!open) return;
@@ -45,11 +57,14 @@ export function Dialog({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
-    requestAnimationFrame(() => {
+    const raf = requestAnimationFrame(() => {
       const panel = panelRef.current;
       if (!panel) return;
-      const focusables = panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR);
+      const focusables = Array.from(
+        panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+      ).filter((el) => el.offsetParent !== null);
       if (focusables.length > 0) {
+        // For alertdialogs, avoid auto-focusing the close icon; focus the first action button if preferred
         focusables[0].focus();
       } else {
         panel.focus();
@@ -59,7 +74,9 @@ export function Dialog({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
         event.preventDefault();
-        onClose();
+        if (!closeDisabledRef.current) {
+          onCloseRef.current();
+        }
         return;
       }
 
@@ -90,11 +107,15 @@ export function Dialog({
 
     document.addEventListener('keydown', handleKeyDown);
     return () => {
+      cancelAnimationFrame(raf);
       document.removeEventListener('keydown', handleKeyDown);
       document.body.style.overflow = prevOverflow;
-      previousFocusRef.current?.focus();
+      const target = previousFocusRef.current;
+      if (target && typeof target.focus === 'function' && document.contains(target)) {
+        target.focus();
+      }
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -104,25 +125,27 @@ export function Dialog({
       role="presentation"
     >
       <div
-        className="absolute inset-0 bg-[var(--surface-overlay)] backdrop-blur-[2px]"
+        className="loop-fade-in absolute inset-0 bg-[var(--surface-overlay)] backdrop-blur-[2px]"
         aria-hidden="true"
-        onClick={onClose}
+        onClick={() => {
+          if (!closeDisabled) onClose();
+        }}
       />
       <div
         ref={panelRef}
-        role="dialog"
+        role={role}
         aria-modal="true"
         aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
         className={cn(
-          'relative w-full rounded-[var(--radius-xl)] border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[var(--shadow-lg)]',
+          'loop-scale-in relative w-full rounded-[var(--radius-xl)] border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[var(--shadow-lg)]',
           'flex flex-col max-h-[calc(100vh-2rem)] overflow-hidden',
           sizeClasses[size],
           className
         )}
       >
-        <div className="flex items-start justify-between gap-4 px-5 py-4 border-b border-[var(--border-subtle)]">
+        <div className="flex items-start justify-between gap-4 px-6 py-4.5 border-b border-[var(--border-subtle)]">
           <div className="min-w-0">
             <h2
               id={titleId}
@@ -141,25 +164,105 @@ export function Dialog({
           </div>
           <button
             type="button"
+            disabled={closeDisabled}
             onClick={onClose}
             aria-label="Close dialog"
-            className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-[var(--radius-md)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] transition-colors cursor-pointer"
+            className="h-9 w-9 shrink-0 inline-flex items-center justify-center rounded-[var(--radius-md)] text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)] disabled:opacity-40 disabled:cursor-not-allowed transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
 
-        <div className="px-5 py-4 overflow-y-auto text-sm text-[var(--text-secondary)]">
+        <div className="px-6 py-5 overflow-y-auto text-sm text-[var(--text-secondary)]">
           {children}
         </div>
 
         {footer ? (
-          <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-[var(--border-subtle)] bg-[var(--surface-subtle)]/50">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 px-6 py-4 border-t border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55">
             {footer}
           </div>
         ) : null}
       </div>
     </div>,
     document.body
+  );
+}
+
+export interface ConfirmDialogProps {
+  open: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  variant?: 'destructive' | 'warning' | 'primary';
+  loading?: boolean;
+  error?: string | null;
+  children?: React.ReactNode;
+}
+
+/**
+ * Reusable accessible confirmation dialog for destructive or sensitive actions.
+ * Prevents closing or duplicate submissions while loading.
+ */
+export function ConfirmDialog({
+  open,
+  onClose,
+  onConfirm,
+  title,
+  description,
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  variant = 'destructive',
+  loading = false,
+  error = null,
+  children,
+}: ConfirmDialogProps) {
+  const buttonVariant = variant === 'destructive' ? 'destructive' : variant === 'warning' ? 'primary' : 'primary';
+
+  return (
+    <Dialog
+      open={open}
+      onClose={onClose}
+      title={title}
+      description={description}
+      size="sm"
+      role="alertdialog"
+      closeDisabled={loading}
+      footer={
+        <>
+          <Button variant="outline" disabled={loading} onClick={onClose}>
+            {cancelLabel}
+          </Button>
+          <Button
+            variant={buttonVariant}
+            loading={loading}
+            disabled={loading}
+            onClick={onConfirm}
+            className={
+              variant === 'warning'
+                ? 'bg-[var(--status-degraded-solid)] text-white hover:opacity-90'
+                : undefined
+            }
+          >
+            {confirmLabel}
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {children}
+        {error ? (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-[var(--radius-md)] border border-[var(--status-down-border)] bg-[var(--status-down-bg)] px-3 py-2 text-xs text-[var(--status-down)]"
+          >
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>{error}</span>
+          </div>
+        ) : null}
+      </div>
+    </Dialog>
   );
 }

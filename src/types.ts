@@ -9,6 +9,26 @@ export interface User {
   monitorsUsed: number;
   createdAt: number;
   webhookSecret?: string;
+  hasPassword?: boolean;
+  linkedProviders?: string[];
+}
+
+export interface LinkedIdentity {
+  id: string;
+  provider: string;
+  providerEmail: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface ConnectedAccountsResponse {
+  hasPassword: boolean;
+  identities: LinkedIdentity[];
+}
+
+export interface GoogleAuthConfigResponse {
+  configured: boolean;
+  clientId: string | null;
 }
 
 export type ServiceStatus = 'pending' | 'up' | 'degraded' | 'down';
@@ -143,7 +163,8 @@ export interface DashboardPayload {
   recentIncidents: Incident[];
   recentDeployments: Deployment[];
   worker: {
-    running: boolean;
+    mode: 'embedded' | 'external';
+    running: boolean | null;
     queueProvider: string;
     lastRunAt: number | null;
     lastCycleMs: number;

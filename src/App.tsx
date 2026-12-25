@@ -2,19 +2,53 @@
  * @license
  * SPDX-License-Identifier: Apache-2.0
  */
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { apiFetch, setAccessToken, setOnUnauthorized } from './api';
+import { RouteErrorBoundary, RouteFallback } from './components/RouteBoundary';
 import { WorkspaceLayout } from './components/WorkspaceLayout';
-import { AuthPage } from './pages/AuthPages';
-import { DashboardPage } from './pages/DashboardPage';
-import { DeploymentsPage } from './pages/DeploymentsPage';
-import { IncidentDetailPage, IncidentsListPage } from './pages/IncidentsPages';
-import { LandingPage } from './pages/LandingPage';
-import { CreateMonitorPage, MonitorDetailPage, MonitorsListPage } from './pages/MonitorsPages';
-import { NotificationsPage } from './pages/NotificationsPage';
-import { SettingsPage } from './pages/SettingsPage';
-import { PublicStatusPage, StatusDirectoryPage } from './pages/StatusPage';
+import { OfflineBanner, useToast, type BreadcrumbItem } from './components/ui';
+import { startWebVitalsObserver } from './utils/vitals';
 import type { User } from './types';
+
+const LandingPage = lazy(() =>
+  import('./pages/LandingPage').then((m) => ({ default: m.LandingPage }))
+);
+const AuthPage = lazy(() =>
+  import('./pages/AuthPages').then((m) => ({ default: m.AuthPage }))
+);
+const DashboardPage = lazy(() =>
+  import('./pages/DashboardPage').then((m) => ({ default: m.DashboardPage }))
+);
+const MonitorsListPage = lazy(() =>
+  import('./pages/MonitorsPages').then((m) => ({ default: m.MonitorsListPage }))
+);
+const CreateMonitorPage = lazy(() =>
+  import('./pages/MonitorsPages').then((m) => ({ default: m.CreateMonitorPage }))
+);
+const MonitorDetailPage = lazy(() =>
+  import('./pages/MonitorsPages').then((m) => ({ default: m.MonitorDetailPage }))
+);
+const IncidentsListPage = lazy(() =>
+  import('./pages/IncidentsPages').then((m) => ({ default: m.IncidentsListPage }))
+);
+const IncidentDetailPage = lazy(() =>
+  import('./pages/IncidentsPages').then((m) => ({ default: m.IncidentDetailPage }))
+);
+const DeploymentsPage = lazy(() =>
+  import('./pages/DeploymentsPage').then((m) => ({ default: m.DeploymentsPage }))
+);
+const NotificationsPage = lazy(() =>
+  import('./pages/NotificationsPage').then((m) => ({ default: m.NotificationsPage }))
+);
+const SettingsPage = lazy(() =>
+  import('./pages/SettingsPage').then((m) => ({ default: m.SettingsPage }))
+);
+const StatusDirectoryPage = lazy(() =>
+  import('./pages/StatusPage').then((m) => ({ default: m.StatusDirectoryPage }))
+);
+const PublicStatusPage = lazy(() =>
+  import('./pages/StatusPage').then((m) => ({ default: m.PublicStatusPage }))
+);
 
 const PROTECTED_PREFIXES = [
   '/dashboard',
@@ -41,6 +75,7 @@ export default function App() {
   const [pathname, setPathname] = useState<string>(() => window.location.pathname || '/');
   const [user, setUser] = useState<User | null>(null);
   const [theme, setTheme] = useState<'light' | 'dark'>(getInitialTheme);
+  const { toast } = useToast();
 
   const navigate = useCallback((nextPath: string, replace = false) => {
     if (replace) {
@@ -51,6 +86,9 @@ export default function App() {
     setPathname(nextPath);
     window.scrollTo({ top: 0, behavior: 'auto' });
   }, []);
+
+  // Start lightweight native laboratory Core Web Vitals observer (no external telemetry)
+  useEffect(() => startWebVitalsObserver(), []);
 
   // Sync Tailwind v4 .dark class on <html>
   useEffect(() => {
@@ -73,13 +111,19 @@ export default function App() {
     return () => window.removeEventListener('popstate', onPop);
   }, []);
 
-  // Unauthorized handler clears in-memory session and redirects to /login
+  // Unauthorized handler clears in-memory session and redirects to /login once
   useEffect(() => {
-    setOnUnauthorized(() => {
+    setOnUnauthorized((reason) => {
       setUser(null);
+      toast({
+        title: 'Session expired',
+        description: reason || 'Please sign in again to continue using Loop.',
+        variant: 'warning',
+        dedupeKey: 'session-expired',
+      });
       navigate('/login', true);
     });
-  }, [navigate]);
+  }, [navigate, toast]);
 
   // Redirect unauthenticated visitors from protected routes
   useEffect(() => {
@@ -95,12 +139,20 @@ export default function App() {
   }, []);
 
   const handleAuthSuccess = useCallback(
-    (token: string, authenticatedUser: User) => {
+    (token: string, authenticatedUser: User, context?: { isRegister?: boolean; provider?: 'google' | 'password' }) => {
       setAccessToken(token);
       setUser(authenticatedUser);
+      toast({
+        title: context?.isRegister ? 'Account created' : 'Signed in',
+        description: context?.isRegister
+          ? `Welcome to Loop, ${authenticatedUser.fullName}.`
+          : `Welcome back, ${authenticatedUser.fullName}.`,
+        variant: 'success',
+        dedupeKey: 'auth-success',
+      });
       navigate('/dashboard', true);
     },
-    [navigate]
+    [navigate, toast]
   );
 
   const handleLogout = useCallback(async () => {
@@ -111,65 +163,94 @@ export default function App() {
     } finally {
       setAccessToken(null);
       setUser(null);
+      toast({
+        title: 'Signed out',
+        description: 'Your session token has been cleared.',
+        variant: 'info',
+        dedupeKey: 'auth-logout',
+      });
       navigate('/', true);
     }
-  }, [navigate]);
+  }, [navigate, toast]);
 
   // Public routes
   if (pathname === '/') {
     return (
-      <LandingPage
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onNavigate={navigate}
-        isAuthenticated={Boolean(user)}
-      />
+      <RouteErrorBoundary resetKey={pathname}>
+        <Suspense fallback={<RouteFallback fullscreen />}>
+          <LandingPage
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onNavigate={navigate}
+            isAuthenticated={Boolean(user)}
+          />
+        </Suspense>
+      </RouteErrorBoundary>
     );
   }
 
   if (pathname === '/login') {
     return (
-      <AuthPage
-        mode="login"
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onSuccess={handleAuthSuccess}
-        onNavigate={navigate}
-      />
+      <RouteErrorBoundary resetKey={pathname}>
+        <Suspense fallback={<RouteFallback fullscreen />}>
+          <AuthPage
+            mode="login"
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onSuccess={handleAuthSuccess}
+            onNavigate={navigate}
+          />
+        </Suspense>
+      </RouteErrorBoundary>
     );
   }
 
   if (pathname === '/register') {
     return (
-      <AuthPage
-        mode="register"
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onSuccess={handleAuthSuccess}
-        onNavigate={navigate}
-      />
+      <RouteErrorBoundary resetKey={pathname}>
+        <Suspense fallback={<RouteFallback fullscreen />}>
+          <AuthPage
+            mode="register"
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onSuccess={handleAuthSuccess}
+            onNavigate={navigate}
+          />
+        </Suspense>
+      </RouteErrorBoundary>
     );
   }
 
   if (pathname === '/status') {
     return (
-      <StatusDirectoryPage
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onNavigate={navigate}
-      />
+      <RouteErrorBoundary resetKey={pathname}>
+        <Suspense fallback={<RouteFallback fullscreen />}>
+          <StatusDirectoryPage
+            theme={theme}
+            onToggleTheme={toggleTheme}
+            onNavigate={navigate}
+          />
+        </Suspense>
+      </RouteErrorBoundary>
     );
   }
 
   if (pathname.startsWith('/status/')) {
     const slug = decodeURIComponent(pathname.slice('/status/'.length).split('/')[0] || '');
     return (
-      <PublicStatusPage
-        slug={slug}
-        theme={theme}
-        onToggleTheme={toggleTheme}
-        onNavigate={navigate}
-      />
+      <>
+        <OfflineBanner />
+        <RouteErrorBoundary resetKey={pathname}>
+          <Suspense fallback={<RouteFallback fullscreen />}>
+            <PublicStatusPage
+              slug={slug}
+              theme={theme}
+              onToggleTheme={toggleTheme}
+              onNavigate={navigate}
+            />
+          </Suspense>
+        </RouteErrorBoundary>
+      </>
     );
   }
 
@@ -178,27 +259,45 @@ export default function App() {
     return null;
   }
 
-  let breadcrumb = 'Loop / Dashboard';
+  let breadcrumbs: BreadcrumbItem[] = [
+    { label: 'Loop', onClick: () => navigate('/dashboard') },
+    { label: 'Dashboard' },
+  ];
   let content: React.ReactNode = null;
 
   if (pathname === '/dashboard') {
-    breadcrumb = 'Loop / Dashboard';
+    breadcrumbs = [
+      { label: 'Loop', onClick: () => navigate('/dashboard') },
+      { label: 'Dashboard' },
+    ];
     content = (
       <DashboardPage
+        user={user}
         onNavigate={navigate}
         onRefreshUser={refreshUser}
         theme={theme}
       />
     );
   } else if (pathname === '/monitors') {
-    breadcrumb = 'Loop / Monitors';
+    breadcrumbs = [
+      { label: 'Loop', onClick: () => navigate('/dashboard') },
+      { label: 'Monitors' },
+    ];
     content = <MonitorsListPage onNavigate={navigate} onRefreshUser={refreshUser} />;
   } else if (pathname === '/monitors/new') {
-    breadcrumb = 'Loop / Monitors / New';
+    breadcrumbs = [
+      { label: 'Loop', onClick: () => navigate('/dashboard') },
+      { label: 'Monitors', onClick: () => navigate('/monitors') },
+      { label: 'New Monitor' },
+    ];
     content = <CreateMonitorPage onNavigate={navigate} onRefreshUser={refreshUser} />;
   } else if (pathname.startsWith('/monitors/')) {
     const id = pathname.slice('/monitors/'.length).split('/')[0];
-    breadcrumb = 'Loop / Monitors / Details';
+    breadcrumbs = [
+      { label: 'Loop', onClick: () => navigate('/dashboard') },
+      { label: 'Monitors', onClick: () => navigate('/monitors') },
+      { label: 'Details' },
+    ];
     content = (
       <MonitorDetailPage
         monitorId={id}
@@ -208,20 +307,36 @@ export default function App() {
       />
     );
   } else if (pathname === '/incidents') {
-    breadcrumb = 'Loop / Incidents';
+    breadcrumbs = [
+      { label: 'Loop', onClick: () => navigate('/dashboard') },
+      { label: 'Incidents' },
+    ];
     content = <IncidentsListPage onNavigate={navigate} />;
   } else if (pathname.startsWith('/incidents/')) {
     const id = pathname.slice('/incidents/'.length).split('/')[0];
-    breadcrumb = 'Loop / Incidents / Details';
+    breadcrumbs = [
+      { label: 'Loop', onClick: () => navigate('/dashboard') },
+      { label: 'Incidents', onClick: () => navigate('/incidents') },
+      { label: 'Details' },
+    ];
     content = <IncidentDetailPage incidentId={id} onNavigate={navigate} />;
   } else if (pathname === '/deployments') {
-    breadcrumb = 'Loop / Deployments';
-    content = <DeploymentsPage />;
+    breadcrumbs = [
+      { label: 'Loop', onClick: () => navigate('/dashboard') },
+      { label: 'Deployments' },
+    ];
+    content = <DeploymentsPage onNavigate={navigate} />;
   } else if (pathname === '/notifications') {
-    breadcrumb = 'Loop / Notifications';
+    breadcrumbs = [
+      { label: 'Loop', onClick: () => navigate('/dashboard') },
+      { label: 'Notifications' },
+    ];
     content = <NotificationsPage />;
   } else if (pathname === '/settings') {
-    breadcrumb = 'Loop / Settings';
+    breadcrumbs = [
+      { label: 'Loop', onClick: () => navigate('/dashboard') },
+      { label: 'Settings' },
+    ];
     content = (
       <SettingsPage
         user={user}
@@ -232,9 +347,13 @@ export default function App() {
       />
     );
   } else {
-    breadcrumb = 'Loop / Dashboard';
+    breadcrumbs = [
+      { label: 'Loop', onClick: () => navigate('/dashboard') },
+      { label: 'Dashboard' },
+    ];
     content = (
       <DashboardPage
+        user={user}
         onNavigate={navigate}
         onRefreshUser={refreshUser}
         theme={theme}
@@ -246,13 +365,17 @@ export default function App() {
     <WorkspaceLayout
       user={user}
       currentPath={pathname}
-      breadcrumb={breadcrumb}
+      breadcrumbs={breadcrumbs}
       theme={theme}
       onToggleTheme={toggleTheme}
       onNavigate={navigate}
       onLogout={() => void handleLogout()}
     >
-      {content}
+      <RouteErrorBoundary resetKey={pathname}>
+        <Suspense fallback={<RouteFallback />}>
+          {content}
+        </Suspense>
+      </RouteErrorBoundary>
     </WorkspaceLayout>
   );
 }

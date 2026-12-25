@@ -13,6 +13,7 @@ export {
   type TabsListProps,
   type TabsTriggerProps,
   type TabsContentProps,
+  type TabsVariant,
 } from './Tabs';
 export {
   Card,
@@ -41,17 +42,28 @@ export {
   type DropdownMenuProps,
   type DropdownMenuItem,
 } from './DropdownMenu';
-export { Dialog, type DialogProps } from './Dialog';
+export {
+  Dialog,
+  ConfirmDialog,
+  type DialogProps,
+  type ConfirmDialogProps,
+} from './Dialog';
 export {
   ToastProvider,
   useToast,
   type ToastOptions,
   type ToastVariant,
 } from './Toast';
+export { Tooltip, type TooltipProps } from './Tooltip';
 export { StatusLabel, type StatusLabelProps, type StatusLabelValue } from './StatusLabel';
 export { AvailabilityStrip, type AvailabilityStripProps } from './AvailabilityStrip';
 export {
   SkeletonRows,
+  DashboardSkeleton,
+  DetailPageSkeleton,
+  StatusPageSkeleton,
+  SettingsSkeleton,
+  OfflineBanner,
   EmptyState,
   ErrorPanel,
   type SkeletonRowsProps,

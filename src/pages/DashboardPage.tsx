@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Area,
   AreaChart,
@@ -8,350 +8,932 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { Plus, RefreshCw } from 'lucide-react';
-import { ApiError, apiFetch } from '../api';
 import {
-  EmptyState,
+  AlertTriangle,
+  ArrowRight,
+  Clock,
+  HelpCircle,
+  ListChecks,
+  Plus,
+  RefreshCw,
+  Rocket,
+  ShieldCheck,
+} from 'lucide-react';
+import { apiFetch } from '../api';
+import { OnboardingChecklist } from '../components/OnboardingChecklist';
+import {
+  AvailabilityStrip,
+  Button,
+  Card,
+  CardContent,
+  CardDescription,
+  CardHeader,
+  CardTitle,
+  cn,
+  DashboardSkeleton,
+  ErrorPanel,
   formatLatency,
   formatRelative,
   formatUptime,
-  SkeletonRows,
+  PageHeader,
   StatusLabel,
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+  Tabs,
+  TabsList,
+  TabsTrigger,
+  Tooltip as UiTooltip,
+  useToast,
 } from '../components/ui';
-import type { DashboardPayload } from '../types';
+import { classifyApiError, computeOnboardingSteps, getMonitorHealthState } from '../utils/ux';
+import type { DashboardPayload, NotificationItem, User } from '../types';
 
 interface DashboardPageProps {
+  user: User;
   onNavigate: (path: string) => void;
   onRefreshUser: () => void;
   theme: 'light' | 'dark';
 }
 
-export function DashboardPage({ onNavigate, onRefreshUser, theme }: DashboardPageProps) {
-  const [data, setData] = useState<DashboardPayload | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [addingStarter, setAddingStarter] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+type StatsPeriod = '24h' | '7d' | '30d';
 
-  const loadDashboard = useCallback(async () => {
-    setError(null);
+const PERIOD_META: Record<StatsPeriod, { label: string; shortLabel: string }> = {
+  '24h': { label: '24 hours', shortLabel: '24h' },
+  '7d': { label: '7 days', shortLabel: '7d' },
+  '30d': { label: '30 days', shortLabel: '30d' },
+};
+
+function getWorkerStatus(worker: DashboardPayload['worker'] | undefined) {
+  if (!worker) {
+    return {
+      label: 'Status unavailable',
+      detail: 'Background monitoring status is temporarily unavailable.',
+      toneClass: 'text-[var(--status-muted)]',
+      dotClass: 'bg-[var(--status-muted-solid)]',
+    };
+  }
+  if (worker.mode === 'external') {
+    return {
+      label: 'Monitoring service active',
+      detail: 'Scheduled checks are handled by your dedicated background monitoring service.',
+      toneClass: 'text-[var(--text-secondary)]',
+      dotClass: 'bg-[var(--accent-signal)]',
+    };
+  }
+  if (worker.running === true) {
+    return {
+      label: 'Monitoring service active',
+      detail: `Last cycle ${formatRelative(worker.lastRunAt)}${worker.lastCycleMs > 0 ? ` (${worker.lastCycleMs}ms)` : ''}`,
+      toneClass: 'text-[var(--status-up)]',
+      dotClass: 'bg-[var(--status-up-solid)]',
+    };
+  }
+  if (worker.running === false) {
+    return {
+      label: 'Monitoring service paused',
+      detail: `Last cycle ${formatRelative(worker.lastRunAt)}`,
+      toneClass: 'text-[var(--status-down)]',
+      dotClass: 'bg-[var(--status-down-solid)]',
+    };
+  }
+  return {
+    label: 'Status unavailable',
+    detail: 'Waiting for the next monitoring cycle.',
+    toneClass: 'text-[var(--status-muted)]',
+    dotClass: 'bg-[var(--status-muted-solid)]',
+  };
+}
+
+export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: DashboardPageProps) {
+  const [data, setData] = useState<DashboardPayload | null>(null);
+  const [notificationsCount, setNotificationsCount] = useState<number>(0);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
+  const [addingStarter, setAddingStarter] = useState(false);
+  const [errorObj, setErrorObj] = useState<unknown>(null);
+  const [period, setPeriod] = useState<StatsPeriod>('24h');
+  const [guideForceOpen, setGuideForceOpen] = useState(false);
+  const dismissalKey = `loop_onboarding_dismissed_${user.id}`;
+  const [guideDismissed, setGuideDismissed] = useState<boolean>(() => {
     try {
-      const payload = await apiFetch<DashboardPayload>('/api/dashboard');
-      setData(payload);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Failed to load dashboard.');
-    } finally {
-      setLoading(false);
+      return window.localStorage.getItem(`loop_onboarding_dismissed_${user.id}`) === '1';
+    } catch {
+      return false;
     }
-  }, []);
+  });
+  const { toast } = useToast();
 
   useEffect(() => {
-    void loadDashboard();
-    const interval = setInterval(() => {
-      void loadDashboard();
+    try {
+      setGuideDismissed(window.localStorage.getItem(dismissalKey) === '1');
+    } catch {
+      setGuideDismissed(false);
+    }
+  }, [dismissalKey]);
+
+  const loadDashboard = useCallback(async (isManual = false) => {
+    if (isManual) setRefreshing(true);
+    try {
+      const [payload, notifRes] = await Promise.all([
+        apiFetch<DashboardPayload>('/api/dashboard'),
+        apiFetch<{ notifications: NotificationItem[] }>('/api/notifications').catch(() => ({
+          notifications: [] as NotificationItem[],
+        })),
+      ]);
+      setData(payload);
+      setNotificationsCount(notifRes.notifications.length);
+      setErrorObj(null);
+    } catch (err) {
+      setErrorObj(err);
+      if (isManual) {
+        const classified = classifyApiError(err, {
+          fallbackMessage: 'Failed to load dashboard overview.',
+        });
+        toast({
+          title: classified.title,
+          description: classified.message,
+          variant: 'error',
+          dedupeKey: `dashboard-refresh-${classified.code}`,
+        });
+      }
+    } finally {
+      setLoading(false);
+      setRefreshing(false);
+    }
+  }, [toast]);
+
+  useEffect(() => {
+    void loadDashboard(false);
+    const interval = window.setInterval(() => {
+      void loadDashboard(false);
     }, 15000);
-    return () => clearInterval(interval);
+    return () => window.clearInterval(interval);
   }, [loadDashboard]);
 
   async function handleAddStarter() {
+    if (addingStarter) return;
     setAddingStarter(true);
-    setError(null);
+    setErrorObj(null);
     try {
       await apiFetch('/api/monitors/starter', { method: 'POST' });
       onRefreshUser();
-      await loadDashboard();
+      await loadDashboard(false);
+      toast({
+        title: 'Starter monitors added',
+        description: 'Loop registered public reference checks and queued initial probes.',
+        variant: 'success',
+      });
     } catch (err) {
-      setError(err instanceof ApiError ? err.message : 'Unable to add starter monitors.');
+      setErrorObj(err);
+      const classified = classifyApiError(err, {
+        fallbackMessage: 'Unable to add starter monitors.',
+      });
+      toast({
+        title: 'Could not add starter monitors',
+        description: classified.message,
+        variant: 'error',
+      });
     } finally {
       setAddingStarter(false);
     }
   }
 
+  function handleDismissGuide() {
+    setGuideDismissed(true);
+    setGuideForceOpen(false);
+    try {
+      window.localStorage.setItem(dismissalKey, '1');
+    } catch {
+      // ignore storage errors
+    }
+    toast({
+      title: 'Setup checklist hidden',
+      description: 'You can reopen it anytime with the "Setup guide" button.',
+      variant: 'info',
+    });
+  }
+
+  const chartData = useMemo(() => {
+    if (!data) return [];
+    const formatter = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '2-digit' });
+    return data.latencyBuckets
+      .filter((b) => b.avgLatencyMs !== null)
+      .map((b) => ({
+        time: formatter.format(b.startMs),
+        latency: b.avgLatencyMs as number,
+        uptime: b.uptimePct,
+      }));
+  }, [data]);
+
+  const chartSummary = useMemo(() => {
+    if (chartData.length === 0) return '';
+    const vals = chartData.map((p) => p.latency);
+    return `Average latency across ${chartData.length} recorded intervals ranges from ${Math.min(...vals)} ms to ${Math.max(...vals)} ms.`;
+  }, [chartData]);
+
   if (loading) {
+    return <DashboardSkeleton />;
+  }
+
+  if (errorObj && !data) {
     return (
       <div className="space-y-6">
-        <div className="h-8 w-48 bg-slate-200 dark:bg-slate-800 rounded animate-pulse" />
-        <SkeletonRows rows={5} />
+        <PageHeader
+          title="Overview"
+          description="Monitor the health and reliability of your services."
+        />
+        <ErrorPanel
+          apiError={errorObj}
+          onRetry={() => void loadDashboard(true)}
+        />
       </div>
     );
   }
 
-  if (error || !data) {
-    return (
-      <div className="p-6 border border-red-200 dark:border-red-900 bg-red-50 dark:bg-red-950/40 rounded-lg text-sm text-red-700 dark:text-red-300">
-        {error || 'Dashboard data unavailable.'}
-      </div>
-    );
-  }
+  if (!data) return null;
 
-  const chartData = data.latencyBuckets
-    .filter((b) => b.avgLatencyMs !== null)
-    .map((b) => ({
-      time: new Date(b.startMs).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-      latency: b.avgLatencyMs,
-      uptime: b.uptimePct,
-    }));
+  const activeStats =
+    period === '7d' ? data.stats7d : period === '30d' ? data.stats30d : data.stats24h;
+  const periodMeta = PERIOD_META[period];
+  const issueCount = data.statusBreakdown.down + data.statusBreakdown.degraded;
+  const workerStatus = getWorkerStatus(data.worker);
+  const onboardingSteps = computeOnboardingSteps({
+    monitorsCount: data.monitorsCount,
+    hasCheckResult:
+      data.stats30d.totalChecks > 0 || data.monitors.some((m) => m.lastCheckedAt !== null),
+    hasAnalyticsData:
+      data.stats30d.totalChecks > 0 && data.latencyBuckets.some((b) => b.totalChecks > 0),
+    hasIncidentOrRecovery: data.recentIncidents.length > 0 || data.activeIncidentsCount > 0,
+    smtpConfigured: data.smtpConfigured,
+    notificationsCount,
+    hasPublicMonitor: data.monitors.some((m) => m.isPublic),
+    statusPageSlug: user.statusPageSlug,
+  });
+  const allOnboardingComplete = onboardingSteps.every((s) => s.completed);
+  const showChecklist =
+    guideForceOpen || (!guideDismissed && !allOnboardingComplete && data.monitorsCount > 0);
 
-  const gridStroke = theme === 'dark' ? '#1e293b' : '#e2e8f0';
-  const tickColor = theme === 'dark' ? '#94a3b8' : '#64748b';
+  const chartGrid = theme === 'dark' ? '#1E2534' : '#ECEEF2';
+  const chartTick = theme === 'dark' ? '#94A3B8' : '#526075';
+  const chartStroke = theme === 'dark' ? '#60A5FA' : '#2563EB';
+  const tooltipBg = theme === 'dark' ? '#111622' : '#FFFFFF';
+  const tooltipBorder = theme === 'dark' ? '#313B4F' : '#D2D6E0';
+  const tooltipText = theme === 'dark' ? '#F8FAFC' : '#0F172A';
+
+  const totalCount = Math.max(1, data.monitorsCount);
+  const upPct = Math.round((data.statusBreakdown.up / totalCount) * 100);
+  const degradedPct = Math.round((data.statusBreakdown.degraded / totalCount) * 100);
+  const downPct = Math.round((data.statusBreakdown.down / totalCount) * 100);
+  const quotaPct = Math.min(100, Math.round((data.monitorsCount / Math.max(1, data.monitorsQuota)) * 100));
+
+  const slowestMonitor = [...data.monitors]
+    .filter((m) => m.lastLatencyMs !== null)
+    .sort((a, b) => (b.lastLatencyMs ?? 0) - (a.lastLatencyMs ?? 0))[0];
 
   return (
-    <div className="space-y-8">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="font-display text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
-            Service health overview
-          </h1>
-          <p className="mt-1 text-sm text-slate-600 dark:text-slate-400">
-            All metrics are computed strictly from persisted outbound HTTP checks.
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={() => void loadDashboard()}
-          className="self-start sm:self-auto inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-700 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap"
-        >
-          <RefreshCw className="w-3.5 h-3.5" />
-          Refresh
-        </button>
-      </div>
+    <div className="space-y-6">
+      <PageHeader
+        title="Overview"
+        description="Monitor the health and reliability of your services from real outbound HTTP checks."
+        actions={
+          <>
+            <Button
+              variant="outline"
+              size="sm"
+              loading={refreshing}
+              onClick={() => void loadDashboard(true)}
+            >
+              {!refreshing ? <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" /> : null}
+              <span>Refresh</span>
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => onNavigate('/monitors/new')}
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Add Monitor</span>
+            </Button>
+          </>
+        }
+      />
 
-      {/* KPI Row */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">24h Uptime</p>
-          <p className="mt-2 font-mono text-2xl font-semibold text-slate-900 dark:text-white tabular-nums">
-            {formatUptime(data.stats24h.uptimePct)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            {data.stats24h.successfulChecks} / {data.stats24h.totalChecks} checks passed
-          </p>
-        </div>
-
-        <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Average Latency (24h)</p>
-          <p className="mt-2 font-mono text-2xl font-semibold text-slate-900 dark:text-white tabular-nums">
-            {formatLatency(data.stats24h.avgLatencyMs)}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            p95 {formatLatency(data.stats24h.p95LatencyMs)}
-          </p>
-        </div>
-
-        <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Active Incidents</p>
-          <p
-            className={`mt-2 font-mono text-2xl font-semibold tabular-nums ${
-              data.activeIncidentsCount > 0
-                ? 'text-red-700 dark:text-red-400'
-                : 'text-slate-900 dark:text-white'
-            }`}
-          >
-            {data.activeIncidentsCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            {data.statusBreakdown.down} down · {data.statusBreakdown.degraded} degraded
-          </p>
-        </div>
-
-        <div className="p-5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
-          <p className="text-xs font-medium text-slate-500 dark:text-slate-400">Monitors Configured</p>
-          <p className="mt-2 font-mono text-2xl font-semibold text-slate-900 dark:text-white tabular-nums">
-            {data.monitorsCount}
-          </p>
-          <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-            {data.statusBreakdown.up} up · quota {data.monitorsQuota}
-          </p>
-        </div>
-      </div>
-
-      {data.monitorsCount === 0 ? (
-        <EmptyState
-          title="No monitors configured yet"
-          description="Register a website or API endpoint to start running real SSRF-safe HTTP health checks, or add two live public reference targets."
-          action={
-            <>
-              <button
-                type="button"
-                onClick={() => onNavigate('/monitors/new')}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold text-white bg-blue-600 hover:bg-blue-700 rounded-md transition-colors"
-              >
-                <Plus className="w-4 h-4" />
-                Create monitor
-              </button>
-              <button
-                type="button"
-                disabled={addingStarter}
-                onClick={() => void handleAddStarter()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-medium text-slate-700 dark:text-slate-200 border border-slate-300 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-md transition-colors disabled:opacity-60"
-              >
-                {addingStarter ? 'Probing endpoints...' : 'Add starter public checks'}
-              </button>
-            </>
-          }
+      {errorObj ? (
+        <ErrorPanel
+          title="Background refresh failed"
+          message={`${classifyApiError(errorObj).message} Showing the most recently loaded snapshot.`}
+          apiError={errorObj}
+          onRetry={() => void loadDashboard(true)}
         />
-      ) : (
-        <>
-          {/* Response Time Chart */}
-          <section className="p-6 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 mb-5">
-              <div>
-                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                  Response time trend (24h)
-                </h2>
-                <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Average latency across all recorded checks · 7d uptime {formatUptime(data.stats7d.uptimePct)} · 30d uptime {formatUptime(data.stats30d.uptimePct)}
-                </p>
-              </div>
-              <span className="text-xs text-slate-500 dark:text-slate-400 tabular-nums">
-                Worker last ran {formatRelative(data.worker.lastRunAt)}
+      ) : null}
+
+      {/* Inverted Pyramid Top Tier: Priority Triage Banner (only when active incidents or degraded/down monitors exist) */}
+      {(data.activeIncidentsCount > 0 || issueCount > 0) ? (
+        <div
+          role="status"
+          className={cn(
+            'rounded-[var(--radius-lg)] border px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3',
+            data.statusBreakdown.down > 0 || data.activeIncidentsCount > 0
+              ? 'border-[var(--status-down-border)] bg-[var(--status-down-bg)] text-[var(--status-down)]'
+              : 'border-[var(--status-degraded-border)] bg-[var(--status-degraded-bg)] text-[var(--status-degraded)]'
+          )}
+        >
+          <div className="flex items-start sm:items-center gap-2.5 text-sm font-medium min-w-0">
+            <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
+            <span>
+              {data.activeIncidentsCount > 0
+                ? `${data.activeIncidentsCount} active incident${data.activeIncidentsCount === 1 ? '' : 's'} detected across your fleet.`
+                : `${issueCount} monitor${issueCount === 1 ? '' : 's'} currently reporting degraded or down checks.`}
+            </span>
+          </div>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onNavigate(data.activeIncidentsCount > 0 ? '/incidents' : '/monitors')}
+            className="shrink-0 self-start sm:self-auto"
+          >
+            <span>{data.activeIncidentsCount > 0 ? 'Triage incidents' : 'Inspect monitors'}</span>
+            <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      ) : null}
+
+      {/* Worker Telemetry & Window Segmented Control */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div
+            className="inline-flex items-start sm:items-center gap-2.5 px-3.5 py-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--surface-elevated)] text-xs min-w-0 max-w-full"
+            role="status"
+          >
+            <span className="relative mt-1 sm:mt-0 inline-flex h-2.5 w-2.5 shrink-0 items-center justify-center" aria-hidden="true">
+              {data.worker?.running ? (
+                <span className="loop-worker-ping absolute inline-flex h-full w-full rounded-full bg-[var(--status-up-solid)] opacity-75" />
+              ) : null}
+              <span className={cn('relative inline-flex h-2 w-2 rounded-full', workerStatus.dotClass)} />
+            </span>
+            <div className="min-w-0 flex flex-wrap items-center gap-x-2 gap-y-0.5">
+              <span className={cn('font-semibold whitespace-nowrap', workerStatus.toneClass)}>
+                {workerStatus.label}
+              </span>
+              <span className="text-[var(--text-muted)]">
+                {workerStatus.detail}
               </span>
             </div>
+            <UiTooltip
+              content="Background monitoring runs independently from your dashboard view. Scheduled uptime checks update automatically as each monitoring cycle completes."
+              side="bottom"
+            >
+              <HelpCircle className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" aria-label="About background monitoring service" />
+            </UiTooltip>
+          </div>
 
-            {chartData.length > 0 ? (
-              <div className="h-[240px] w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <AreaChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
-                    <defs>
-                      <linearGradient id="loopLatencyGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="5%" stopColor="#2563eb" stopOpacity={0.22} />
-                        <stop offset="95%" stopColor="#2563eb" stopOpacity={0} />
-                      </linearGradient>
-                    </defs>
-                    <CartesianGrid strokeDasharray="3 3" stroke={gridStroke} vertical={false} />
-                    <XAxis
-                      dataKey="time"
-                      stroke={tickColor}
-                      tick={{ fontSize: 11, fill: tickColor }}
-                      tickLine={false}
-                      axisLine={false}
-                    />
-                    <YAxis
-                      stroke={tickColor}
-                      tick={{ fontSize: 11, fill: tickColor }}
-                      tickLine={false}
-                      axisLine={false}
-                      unit="ms"
-                      width={52}
-                    />
-                    <Tooltip
-                      contentStyle={{
-                        backgroundColor: theme === 'dark' ? '#0f172a' : '#ffffff',
-                        borderColor: theme === 'dark' ? '#334155' : '#cbd5e1',
-                        borderRadius: '6px',
-                        fontSize: '12px',
-                      }}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="latency"
-                      name="Avg Latency (ms)"
-                      stroke="#2563eb"
-                      strokeWidth={2}
-                      dot={{ r: chartData.length < 3 ? 4 : 2, fill: '#2563eb', strokeWidth: 0 }}
-                      activeDot={{ r: 5, fill: '#2563eb' }}
-                      fillOpacity={1}
-                      fill="url(#loopLatencyGrad)"
-                    />
-                  </AreaChart>
-                </ResponsiveContainer>
-              </div>
-            ) : (
-              <div className="py-12 text-center text-sm text-slate-500 dark:text-slate-400">
-                Latency points will appear here once checks complete.
-              </div>
-            )}
-          </section>
+          {!showChecklist && data.monitorsCount > 0 ? (
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setGuideForceOpen(true)}
+              className="text-xs text-[var(--text-secondary)]"
+            >
+              <ListChecks className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Setup guide</span>
+            </Button>
+          ) : null}
+        </div>
 
-          {/* Monitors summary table */}
-          <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-            <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-              <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                Monitored services
-              </h2>
-              <button
-                type="button"
-                onClick={() => onNavigate('/monitors')}
-                className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline"
+        <Tabs
+          value={period}
+          onValueChange={(next) => setPeriod(next as StatsPeriod)}
+          variant="pill"
+          fullWidth={false}
+          className="shrink-0"
+        >
+          <TabsList label="Metrics time window">
+            <TabsTrigger value="24h">24 hours</TabsTrigger>
+            <TabsTrigger value="7d">7 days</TabsTrigger>
+            <TabsTrigger value="30d">30 days</TabsTrigger>
+          </TabsList>
+        </Tabs>
+      </div>
+
+      {/* Unified 5-Column Hairline Telemetry Summary Bar (breaks generic 6-card monotony) */}
+      <section aria-label={`Key metrics for last ${periodMeta.label}`}>
+        <Card className="overflow-hidden">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-subtle)]">
+            <div
+              className="p-4 sm:px-5 space-y-1.5"
+              title="Monitors whose most recent check succeeded within expected HTTP status bounds."
+            >
+              <p className="text-xs font-medium text-[var(--text-muted)]">Operational</p>
+              <p
+                className={cn(
+                  'font-mono text-2xl font-semibold tracking-tight tabular-nums leading-none',
+                  data.statusBreakdown.up > 0 ? 'text-[var(--status-up)]' : 'text-[var(--text-primary)]'
+                )}
               >
-                View all
-              </button>
+                {data.statusBreakdown.up}
+                <span className="text-sm font-normal text-[var(--text-muted)]">/{data.monitorsCount}</span>
+              </p>
+              <p className="text-xs text-[var(--text-muted)] tabular-nums truncate">
+                {data.statusBreakdown.paused} paused · {data.statusBreakdown.pending} pending
+              </p>
             </div>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-slate-200 dark:border-slate-800 text-left text-xs font-medium text-slate-500 dark:text-slate-400">
-                    <th className="px-5 py-2.5">Service</th>
-                    <th className="px-5 py-2.5">Status</th>
-                    <th className="px-5 py-2.5 text-right">Last HTTP</th>
-                    <th className="px-5 py-2.5 text-right">Latency</th>
-                    <th className="px-5 py-2.5 text-right">Checked</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-200 dark:divide-slate-800">
+
+            <div
+              className="p-4 sm:px-5 space-y-1.5"
+              title="Monitors currently failing or experiencing degraded responses."
+            >
+              <p className="text-xs font-medium text-[var(--text-muted)]">Degraded / Down</p>
+              <p
+                className={cn(
+                  'font-mono text-2xl font-semibold tracking-tight tabular-nums leading-none',
+                  data.statusBreakdown.down > 0
+                    ? 'text-[var(--status-down)]'
+                    : data.statusBreakdown.degraded > 0
+                      ? 'text-[var(--status-degraded)]'
+                      : 'text-[var(--text-primary)]'
+                )}
+              >
+                {issueCount}
+              </p>
+              <p className="text-xs text-[var(--text-muted)] tabular-nums truncate">
+                {data.statusBreakdown.down} down · {data.statusBreakdown.degraded} degraded
+              </p>
+            </div>
+
+            <div
+              className="p-4 sm:px-5 space-y-1.5"
+              title={`Percentage of persisted HTTP checks that passed during the last ${periodMeta.label}.`}
+            >
+              <p className="text-xs font-medium text-[var(--text-muted)]">Uptime ({periodMeta.shortLabel})</p>
+              <p className="font-mono text-2xl font-semibold tracking-tight tabular-nums leading-none text-[var(--text-primary)]">
+                {formatUptime(activeStats.uptimePct)}
+              </p>
+              <p className="text-xs text-[var(--text-muted)] tabular-nums truncate">
+                {activeStats.totalChecks > 0
+                  ? `${activeStats.successfulChecks}/${activeStats.totalChecks} checks passed`
+                  : 'No checks in window'}
+              </p>
+            </div>
+
+            <div
+              className="p-4 sm:px-5 space-y-1.5"
+              title={`Mean and 95th percentile latency across recorded checks in the last ${periodMeta.label}.`}
+            >
+              <p className="text-xs font-medium text-[var(--text-muted)]">Latency ({periodMeta.shortLabel})</p>
+              <p className="font-mono text-2xl font-semibold tracking-tight tabular-nums leading-none text-[var(--text-primary)]">
+                {formatLatency(activeStats.avgLatencyMs)}
+              </p>
+              <p className="text-xs text-[var(--text-muted)] tabular-nums truncate">
+                p95 {formatLatency(activeStats.p95LatencyMs)}
+              </p>
+            </div>
+
+            <div
+              className="p-4 sm:px-5 space-y-1.5 col-span-2 sm:col-span-1"
+              title="Incidents currently in active or acknowledged state."
+            >
+              <p className="text-xs font-medium text-[var(--text-muted)]">Active Incidents</p>
+              <p
+                className={cn(
+                  'font-mono text-2xl font-semibold tracking-tight tabular-nums leading-none',
+                  data.activeIncidentsCount > 0 ? 'text-[var(--status-down)]' : 'text-[var(--text-primary)]'
+                )}
+              >
+                {data.activeIncidentsCount}
+              </p>
+              <p className="text-xs text-[var(--text-muted)] tabular-nums truncate">
+                {data.activeIncidentsCount === 0 ? 'No open incidents' : 'Needs triage'}
+              </p>
+            </div>
+          </div>
+        </Card>
+      </section>
+
+      {showChecklist ? (
+        <OnboardingChecklist
+          steps={onboardingSteps}
+          onNavigate={onNavigate}
+          onDismiss={handleDismissGuide}
+        />
+      ) : null}
+
+      {data.monitorsCount === 0 ? (
+        <Card variant="elevated" className="overflow-hidden">
+          <div className="p-6 sm:p-8">
+            <div className="max-w-2xl">
+              <h2 className="text-lg font-semibold text-[var(--text-primary)]">
+                Let&apos;s get your first service monitored.
+              </h2>
+              <p className="mt-1.5 text-sm text-[var(--text-muted)]">
+                Add a website or API endpoint and Loop will start tracking its availability.
+              </p>
+            </div>
+
+            <div className="mt-6 grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-[var(--border-subtle)] rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--surface-elevated)]">
+              {[
+                {
+                  step: '01',
+                  title: 'Create a monitor',
+                  desc: 'Register a public website or REST API endpoint. Loop validates DNS targets against private IP ranges.',
+                  icon: ShieldCheck,
+                },
+                {
+                  step: '02',
+                  title: 'Configure checks',
+                  desc: 'Pick GET or HEAD, polling interval (30s–3600s), timeout, expected HTTP codes, and failure threshold.',
+                  icon: Clock,
+                },
+                {
+                  step: '03',
+                  title: 'Track service health',
+                  desc: 'Inspect real latency trends, open/resolve incidents, link deployments, and publish status pages.',
+                  icon: Rocket,
+                },
+              ].map((item) => {
+                const Icon = item.icon;
+                return (
+                  <div key={item.step} className="p-5 space-y-2">
+                    <div className="flex items-center justify-between text-xs font-mono font-semibold text-[var(--accent-signal)]">
+                      <span>{item.step}</span>
+                      <Icon className="w-4 h-4 text-[var(--text-muted)]" aria-hidden="true" />
+                    </div>
+                    <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+                      {item.title}
+                    </h3>
+                    <p className="text-xs leading-5 text-[var(--text-muted)]">{item.desc}</p>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="mt-6 flex flex-wrap items-center gap-3">
+              <Button variant="primary" onClick={() => onNavigate('/monitors/new')}>
+                <Plus className="w-4 h-4" aria-hidden="true" />
+                Create your first monitor
+              </Button>
+              <Button
+                variant="outline"
+                loading={addingStarter}
+                onClick={() => void handleAddStarter()}
+              >
+                {addingStarter ? 'Adding starter checks...' : 'Add starter public checks'}
+              </Button>
+            </div>
+          </div>
+        </Card>
+      ) : (
+        <>
+          {/* Asymmetric Telemetry Canvas: 8-col Latency & Strip + 4-col Fleet Posture */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+            <Card className="lg:col-span-8 flex flex-col">
+              <CardHeader className="sm:flex-row sm:items-center sm:justify-between gap-2">
+                <div>
+                  <CardTitle>Response time &amp; availability (24h)</CardTitle>
+                  <CardDescription>
+                    Bucketed history reflects the last 24 hours of recorded checks.
+                  </CardDescription>
+                </div>
+                <span className="text-xs font-mono text-[var(--text-muted)] tabular-nums shrink-0">
+                  {activeStats.minLatencyMs !== null && activeStats.maxLatencyMs !== null
+                    ? `${periodMeta.shortLabel} range: ${formatLatency(activeStats.minLatencyMs)}–${formatLatency(activeStats.maxLatencyMs)}`
+                    : 'No latency range recorded'}
+                </span>
+              </CardHeader>
+              <CardContent className="space-y-6 flex-1 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between text-xs text-[var(--text-muted)] mb-2">
+                    <span className="font-medium text-[var(--text-secondary)]">
+                      24-hour availability strip
+                    </span>
+                    <span className="font-mono tabular-nums">24 hours ago → Now</span>
+                  </div>
+                  <AvailabilityStrip
+                    buckets={data.latencyBuckets}
+                    heightClass="h-6"
+                    showLegend
+                    label="Workspace 24-hour availability across all monitors"
+                  />
+                </div>
+
+                {chartData.length > 0 ? (
+                  <>
+                    <div
+                      className="h-[220px] w-full"
+                      role="img"
+                      aria-label="Average response time in milliseconds across the last 24 hours"
+                    >
+                      <ResponsiveContainer width="100%" height="100%">
+                        <AreaChart data={chartData} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+                          <defs>
+                            <linearGradient id="loopDashboardLatencyGrad" x1="0" y1="0" x2="0" y2="1">
+                              <stop offset="5%" stopColor={chartStroke} stopOpacity={0.22} />
+                              <stop offset="95%" stopColor={chartStroke} stopOpacity={0.01} />
+                            </linearGradient>
+                          </defs>
+                          <CartesianGrid strokeDasharray="3 3" stroke={chartGrid} vertical={false} />
+                          <XAxis
+                            dataKey="time"
+                            stroke={chartTick}
+                            tick={{ fontSize: 11, fill: chartTick }}
+                            tickLine={false}
+                            axisLine={false}
+                          />
+                          <YAxis
+                            stroke={chartTick}
+                            tick={{ fontSize: 11, fill: chartTick }}
+                            tickLine={false}
+                            axisLine={false}
+                            unit="ms"
+                            width={54}
+                          />
+                          <Tooltip
+                            contentStyle={{
+                              backgroundColor: tooltipBg,
+                              borderColor: tooltipBorder,
+                              color: tooltipText,
+                              borderRadius: '8px',
+                              fontSize: '12px',
+                            }}
+                          />
+                          <Area
+                            type="monotone"
+                            dataKey="latency"
+                            name="Avg Latency (ms)"
+                            stroke={chartStroke}
+                            strokeWidth={2}
+                            dot={{ r: chartData.length < 4 ? 4 : 2, fill: chartStroke, strokeWidth: 0 }}
+                            activeDot={{ r: 5, fill: chartStroke }}
+                            fillOpacity={1}
+                            fill="url(#loopDashboardLatencyGrad)"
+                          />
+                        </AreaChart>
+                      </ResponsiveContainer>
+                    </div>
+                    {chartSummary ? <p className="sr-only">{chartSummary}</p> : null}
+                  </>
+                ) : (
+                  <div className="py-10 text-center rounded-[var(--radius-md)] border border-dashed border-[var(--border-default)] bg-[var(--surface-subtle)]/40 text-sm text-[var(--text-muted)]">
+                    Latency samples will appear here once checks complete for your monitors.
+                  </div>
+                )}
+              </CardContent>
+            </Card>
+
+            {/* Right 4 cols: Fleet Posture & Triage Summary */}
+            <Card className="lg:col-span-4 flex flex-col justify-between">
+              <CardHeader>
+                <CardTitle>Fleet posture</CardTitle>
+                <CardDescription>Live state distribution &amp; quota</CardDescription>
+              </CardHeader>
+              <CardContent className="flex-1 flex flex-col justify-between gap-5">
+                <div className="space-y-4">
+                  {/* Proportional Health Composition Bar */}
+                  <div className="space-y-2">
+                    <div className="h-2.5 w-full rounded-[var(--radius-sm)] bg-[var(--surface-subtle)] border border-[var(--border-subtle)] overflow-hidden flex">
+                      {upPct > 0 ? (
+                        <div
+                          className="h-full bg-[var(--status-up-solid)]"
+                          style={{ width: `${upPct}%` }}
+                          title={`Operational: ${data.statusBreakdown.up}`}
+                        />
+                      ) : null}
+                      {degradedPct > 0 ? (
+                        <div
+                          className="h-full bg-[var(--status-degraded-solid)]"
+                          style={{ width: `${degradedPct}%` }}
+                          title={`Degraded: ${data.statusBreakdown.degraded}`}
+                        />
+                      ) : null}
+                      {downPct > 0 ? (
+                        <div
+                          className="h-full bg-[var(--status-down-solid)]"
+                          style={{ width: `${downPct}%` }}
+                          title={`Down: ${data.statusBreakdown.down}`}
+                        />
+                      ) : null}
+                    </div>
+                    <dl className="divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)] text-xs">
+                      <div className="py-2 flex items-center justify-between">
+                        <dt className="text-[var(--text-secondary)]">Operational</dt>
+                        <dd className="font-mono font-semibold tabular-nums text-[var(--status-up)]">
+                          {data.statusBreakdown.up}
+                        </dd>
+                      </div>
+                      <div className="py-2 flex items-center justify-between">
+                        <dt className="text-[var(--text-secondary)]">Degraded</dt>
+                        <dd className="font-mono font-semibold tabular-nums text-[var(--status-degraded)]">
+                          {data.statusBreakdown.degraded}
+                        </dd>
+                      </div>
+                      <div className="py-2 flex items-center justify-between">
+                        <dt className="text-[var(--text-secondary)]">Down</dt>
+                        <dd className="font-mono font-semibold tabular-nums text-[var(--status-down)]">
+                          {data.statusBreakdown.down}
+                        </dd>
+                      </div>
+                      <div className="py-2 flex items-center justify-between">
+                        <dt className="text-[var(--text-secondary)]">Paused / Pending</dt>
+                        <dd className="font-mono font-semibold tabular-nums text-[var(--text-muted)]">
+                          {data.statusBreakdown.paused + data.statusBreakdown.pending}
+                        </dd>
+                      </div>
+                    </dl>
+                  </div>
+
+                  {/* Quota readout */}
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="text-[var(--text-muted)]">Workspace monitor quota</span>
+                      <span className="font-mono font-semibold tabular-nums text-[var(--text-primary)]">
+                        {data.monitorsCount}/{data.monitorsQuota}
+                      </span>
+                    </div>
+                    <div className="h-1.5 w-full rounded-[var(--radius-sm)] bg-[var(--surface-subtle)] overflow-hidden">
+                      <div
+                        className="h-full bg-[var(--accent-signal)]"
+                        style={{ width: `${quotaPct}%` }}
+                      />
+                    </div>
+                  </div>
+                </div>
+
+                {/* Slowest / Quick Inspect Footer */}
+                {slowestMonitor ? (
+                  <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2">
+                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                      Highest recorded latency
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => onNavigate(`/monitors/${slowestMonitor.id}`)}
+                      className="w-full p-2.5 -mx-1 rounded-[var(--radius-md)] hover:bg-[var(--surface-subtle)] transition-colors flex items-center justify-between gap-2 text-left cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold text-[var(--text-primary)] truncate">
+                          {slowestMonitor.name}
+                        </p>
+                        <p className="text-[11px] font-mono text-[var(--text-muted)] truncate">
+                          {formatLatency(slowestMonitor.lastLatencyMs)}
+                        </p>
+                      </div>
+                      <ArrowRight className="w-3.5 h-3.5 text-[var(--text-muted)] shrink-0" aria-hidden="true" />
+                    </button>
+                  </div>
+                ) : null}
+              </CardContent>
+            </Card>
+          </div>
+
+          {/* Service Health Table (desktop) + Cards (mobile) */}
+          <Card>
+            <CardHeader className="flex-row items-center justify-between gap-4">
+              <div>
+                <CardTitle>Service health</CardTitle>
+                <CardDescription>
+                  Showing up to {data.monitors.length} of {data.monitorsCount} configured monitors
+                </CardDescription>
+              </div>
+              <Button variant="ghost" size="sm" onClick={() => onNavigate('/monitors')}>
+                <span>View all</span>
+                <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+              </Button>
+            </CardHeader>
+
+            {/* Desktop table */}
+            <div className="hidden md:block">
+              <Table wrapperClassName="border-0 rounded-none rounded-b-[var(--radius-lg)]">
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Service</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead align="right">Last HTTP</TableHead>
+                    <TableHead align="right">Latency</TableHead>
+                    <TableHead align="right">Last Checked</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
                   {data.monitors.map((m) => (
-                    <tr
+                    <TableRow
                       key={m.id}
                       onClick={() => onNavigate(`/monitors/${m.id}`)}
-                      className="hover:bg-slate-50 dark:hover:bg-slate-800/50 cursor-pointer transition-colors"
+                      className="cursor-pointer"
                     >
-                      <td className="px-5 py-3">
-                        <p className="font-medium text-slate-900 dark:text-slate-100">{m.name}</p>
-                        <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate max-w-[320px]">
+                      <TableCell>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onNavigate(`/monitors/${m.id}`);
+                          }}
+                          className="text-left group cursor-pointer max-w-[360px]"
+                        >
+                          <p className="font-semibold text-[var(--text-primary)] group-hover:text-[var(--accent-signal)] transition-colors truncate">
+                            {m.name}
+                          </p>
+                          <p className="text-xs font-mono text-[var(--text-muted)] truncate">
+                            {m.httpMethod} {m.url}
+                          </p>
+                        </button>
+                      </TableCell>
+                      <TableCell>
+                        {(() => {
+                          const health = getMonitorHealthState(m);
+                          return (
+                            <StatusLabel
+                              status={health.status}
+                              label={health.label}
+                              tooltip={health.tooltip}
+                            />
+                          );
+                        })()}
+                      </TableCell>
+                      <TableCell numeric>{m.lastStatusCode ?? '—'}</TableCell>
+                      <TableCell numeric>{formatLatency(m.lastLatencyMs)}</TableCell>
+                      <TableCell align="right" className="text-xs text-[var(--text-muted)] tabular-nums whitespace-nowrap">
+                        {formatRelative(m.lastCheckedAt)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
+
+            {/* Mobile stacked cards */}
+            <ul className="md:hidden divide-y divide-[var(--border-subtle)]">
+              {data.monitors.map((m) => (
+                <li key={m.id}>
+                  <button
+                    type="button"
+                    onClick={() => onNavigate(`/monitors/${m.id}`)}
+                    className="w-full p-4 text-left hover:bg-[var(--surface-subtle)]/60 transition-colors cursor-pointer space-y-2"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <p className="font-semibold text-sm text-[var(--text-primary)] truncate">
+                          {m.name}
+                        </p>
+                        <p className="text-xs font-mono text-[var(--text-muted)] truncate">
                           {m.url}
                         </p>
-                      </td>
-                      <td className="px-5 py-3">
-                        <StatusLabel status={m.currentStatus} enabled={m.enabled} />
-                      </td>
-                      <td className="px-5 py-3 text-right font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300">
-                        {m.lastStatusCode ?? '—'}
-                      </td>
-                      <td className="px-5 py-3 text-right font-mono text-xs tabular-nums text-slate-700 dark:text-slate-300">
-                        {formatLatency(m.lastLatencyMs)}
-                      </td>
-                      <td className="px-5 py-3 text-right text-xs tabular-nums text-slate-500 dark:text-slate-400">
-                        {formatRelative(m.lastCheckedAt)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
+                      </div>
+                      {(() => {
+                        const health = getMonitorHealthState(m);
+                        return (
+                          <StatusLabel
+                            status={health.status}
+                            label={health.label}
+                            tooltip={health.tooltip}
+                          />
+                        );
+                      })()}
+                    </div>
+                    <div className="flex items-center justify-between text-xs text-[var(--text-muted)] tabular-nums">
+                      <span className="font-mono">
+                        HTTP {m.lastStatusCode ?? '—'} · {formatLatency(m.lastLatencyMs)}
+                      </span>
+                      <span>{formatRelative(m.lastCheckedAt)}</span>
+                    </div>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </Card>
 
-          {/* Bottom Split: Recent Incidents + Deployments */}
+          {/* Bottom Split: Recent Incidents + Recent Deployments */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                  Recent incidents
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('/incidents')}
-                  className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline"
-                >
-                  View all
-                </button>
-              </div>
+            <Card className="flex flex-col">
+              <CardHeader className="flex-row items-center justify-between gap-4">
+                <div>
+                  <CardTitle>Recent incidents</CardTitle>
+                  <CardDescription>Latest automated failure detections</CardDescription>
+                </div>
+                <Button variant="ghost" size="sm" onClick={() => onNavigate('/incidents')}>
+                  <span>View all</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </Button>
+              </CardHeader>
               {data.recentIncidents.length === 0 ? (
-                <p className="px-5 py-8 text-sm text-slate-500 dark:text-slate-400 text-center">
-                  No incidents recorded.
-                </p>
+                <div className="px-5 py-10 text-center text-sm text-[var(--text-muted)]">
+                  No incidents recorded for your monitors.
+                </div>
               ) : (
-                <ul className="divide-y divide-slate-200 dark:divide-slate-800">
+                <ul className="divide-y divide-[var(--border-subtle)]">
                   {data.recentIncidents.map((inc) => (
                     <li key={inc.id}>
                       <button
                         type="button"
                         onClick={() => onNavigate(`/incidents/${inc.id}`)}
-                        className="w-full px-5 py-3.5 text-left hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors flex items-center justify-between gap-4"
+                        className="w-full px-5 py-3.5 text-left hover:bg-[var(--surface-subtle)]/60 transition-colors flex items-center justify-between gap-4 cursor-pointer min-h-14"
                       >
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
+                          <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
                             {inc.title}
                           </p>
-                          <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
+                          <p className="text-xs text-[var(--text-muted)] mt-0.5 tabular-nums truncate">
                             {inc.monitor_name} · {formatRelative(inc.started_at)}
                           </p>
                         </div>
@@ -361,46 +943,52 @@ export function DashboardPage({ onNavigate, onRefreshUser, theme }: DashboardPag
                   ))}
                 </ul>
               )}
-            </section>
+            </Card>
 
-            <section className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-lg overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
-                <h2 className="text-base font-semibold text-slate-900 dark:text-white">
-                  Recent deployments
-                </h2>
-                <button
-                  type="button"
-                  onClick={() => onNavigate('/deployments')}
-                  className="text-xs font-medium text-blue-700 dark:text-blue-400 hover:underline"
-                >
-                  View all
-                </button>
-              </div>
+            <Card className="flex flex-col">
+              <CardHeader className="flex-row items-center justify-between gap-4">
+                <div>
+                  <CardTitle>Recent deployments</CardTitle>
+                  <CardDescription>Manual entries and verified webhooks</CardDescription>
+                </div>
+                <Button variant="ghost" size="sm" onClick={() => onNavigate('/deployments')}>
+                  <span>View all</span>
+                  <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
+                </Button>
+              </CardHeader>
               {data.recentDeployments.length === 0 ? (
-                <p className="px-5 py-8 text-sm text-slate-500 dark:text-slate-400 text-center">
+                <div className="px-5 py-10 text-center text-sm text-[var(--text-muted)]">
                   No deployments recorded yet.
-                </p>
+                </div>
               ) : (
-                <ul className="divide-y divide-slate-200 dark:divide-slate-800">
+                <ul className="divide-y divide-[var(--border-subtle)]">
                   {data.recentDeployments.map((dep) => (
-                    <li
-                      key={dep.id}
-                      className="px-5 py-3.5 flex items-center justify-between gap-4"
-                    >
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-slate-900 dark:text-slate-100 truncate">
-                          {dep.app_name} <span className="font-mono text-xs text-slate-500">{dep.version}</span>
-                        </p>
-                        <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 tabular-nums">
-                          {dep.environment} · <span className="font-mono">{dep.commit_sha.slice(0, 7)}</span> · {formatRelative(dep.deployed_at)}
-                        </p>
-                      </div>
-                      <StatusLabel status={dep.result} />
+                    <li key={dep.id}>
+                      <button
+                        type="button"
+                        onClick={() => onNavigate('/deployments')}
+                        className="w-full px-5 py-3.5 text-left hover:bg-[var(--surface-subtle)]/60 transition-colors flex items-center justify-between gap-4 cursor-pointer min-h-14"
+                      >
+                        <div className="min-w-0">
+                          <p className="text-sm font-semibold text-[var(--text-primary)] truncate">
+                            {dep.app_name}{' '}
+                            <span className="font-mono text-xs font-normal text-[var(--text-muted)]">
+                              {dep.version}
+                            </span>
+                          </p>
+                          <p className="text-xs text-[var(--text-muted)] mt-0.5 tabular-nums truncate">
+                            {dep.environment} ·{' '}
+                            <span className="font-mono">{dep.commit_sha.slice(0, 7)}</span> ·{' '}
+                            {formatRelative(dep.deployed_at)}
+                          </p>
+                        </div>
+                        <StatusLabel status={dep.result} />
+                      </button>
                     </li>
                   ))}
                 </ul>
               )}
-            </section>
+            </Card>
           </div>
         </>
       )}

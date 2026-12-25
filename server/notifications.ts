@@ -27,6 +27,23 @@ export function isSmtpConfigured(): boolean {
   return getSmtpConfig() !== null;
 }
 
+function sanitizeSmtpErrorMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message.toLowerCase() : '';
+  if (raw.includes('auth') || raw.includes('535') || raw.includes('credentials')) {
+    return 'Email server authentication failed.';
+  }
+  if (raw.includes('timeout') || raw.includes('etimedout')) {
+    return 'Email delivery timed out while contacting the mail server.';
+  }
+  if (raw.includes('econnrefused') || raw.includes('enotfound') || raw.includes('eai_again')) {
+    return 'Unable to reach the configured email delivery server.';
+  }
+  if (raw.includes('tls') || raw.includes('certificate') || raw.includes('ssl')) {
+    return 'Secure connection to the email server failed.';
+  }
+  return 'Email delivery failed. Please retry shortly.';
+}
+
 async function deliverEmail(params: {
   to: string;
   subject: string;
@@ -61,12 +78,13 @@ async function deliverEmail(params: {
     });
     return { status: 'sent', errorMessage: null };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'SMTP delivery failed';
+    const internalMsg = err instanceof Error ? err.message : 'SMTP delivery failed';
+    const safeMessage = sanitizeSmtpErrorMessage(err);
     logStructured('error', 'loop-notifications', 'notification_failed', {
       recipient: params.to,
-      error: msg,
+      error: internalMsg,
     });
-    return { status: 'failed', errorMessage: msg };
+    return { status: 'failed', errorMessage: safeMessage };
   }
 }
 

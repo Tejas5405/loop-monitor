@@ -120,6 +120,36 @@ export const SAMPLE_LATENCY_SERIES: SampleLatencyPoint[] = [
   { time: '22:00', latencyMs: 114, baselineMs: 130 },
 ];
 
+export const SAMPLE_LATENCY_WEB_SERIES: SampleLatencyPoint[] = [
+  { time: '00:00', latencyMs: 71, baselineMs: 150 },
+  { time: '02:00', latencyMs: 68, baselineMs: 150 },
+  { time: '04:00', latencyMs: 72, baselineMs: 150 },
+  { time: '06:00', latencyMs: 74, baselineMs: 150 },
+  { time: '08:00', latencyMs: 79, baselineMs: 150 },
+  { time: '10:00', latencyMs: 82, baselineMs: 150 },
+  { time: '12:00', latencyMs: 88, baselineMs: 150 },
+  { time: '14:00', latencyMs: 77, baselineMs: 150 },
+  { time: '16:00', latencyMs: 73, baselineMs: 150 },
+  { time: '18:00', latencyMs: 75, baselineMs: 150 },
+  { time: '20:00', latencyMs: 70, baselineMs: 150 },
+  { time: '22:00', latencyMs: 74, baselineMs: 150 },
+];
+
+export const SAMPLE_LATENCY_CHECKOUT_SERIES: SampleLatencyPoint[] = [
+  { time: '00:00', latencyMs: 132, baselineMs: 150 },
+  { time: '02:00', latencyMs: 141, baselineMs: 150 },
+  { time: '04:00', latencyMs: 138, baselineMs: 150 },
+  { time: '06:00', latencyMs: 156, baselineMs: 150 },
+  { time: '08:00', latencyMs: 192, baselineMs: 150 },
+  { time: '10:00', latencyMs: 264, baselineMs: 150 },
+  { time: '12:00', latencyMs: 412, baselineMs: 150 },
+  { time: '14:00', latencyMs: 368, baselineMs: 150 },
+  { time: '16:00', latencyMs: 294, baselineMs: 150 },
+  { time: '18:00', latencyMs: 332, baselineMs: 150 },
+  { time: '20:00', latencyMs: 396, baselineMs: 150 },
+  { time: '22:00', latencyMs: 412, baselineMs: 150 },
+];
+
 export const SAMPLE_CHECK_BREAKDOWN = [
   { label: 'Window', value: '24 hours' },
   { label: 'Recorded checks', value: '1,432' },

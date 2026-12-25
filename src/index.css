@@ -25,45 +25,52 @@
 :root {
   color-scheme: light;
 
-  /* Surfaces */
-  --surface-canvas: #F8FAFC;
+  /* 60% Neutral Architectural Canvas (cool paper + porcelain contrast) */
+  --surface-canvas: #FAFAFB;
   --surface-elevated: #FFFFFF;
-  --surface-subtle: #F1F5F9;
+  --surface-subtle: #F2F3F7;
+  --surface-input: #FFFFFF;
   --surface-inverse: #0F172A;
-  --surface-overlay: rgba(15, 23, 42, 0.45);
+  --surface-overlay: rgba(15, 23, 42, 0.48);
 
-  /* Borders */
-  --border-subtle: #E2E8F0;
-  --border-default: #CBD5E1;
-  --border-strong: #94A3B8;
+  /* 30% Crisp Hairline Borders & Structural Dividers */
+  --border-subtle: #E4E6EC;
+  --border-default: #D2D6E0;
+  --border-strong: #64748B;
 
-  /* Typography colors (WCAG AA tuned) */
+  /* Typography Hierarchy (WCAG AA tuned) */
   --text-primary: #0F172A;
   --text-secondary: #334155;
-  --text-muted: #475569;
+  --text-muted: #526075;
   --text-inverse: #F8FAFC;
 
-  /* Loop cobalt brand */
-  --brand-primary: #2563EB;
-  --brand-hover: #1D4ED8;
+  /* 10% Ink Obsidian Primary Actions + Cobalt Telemetry Signal */
+  --brand-primary: #0F172A;
+  --brand-hover: #1E293B;
   --brand-soft: #EFF6FF;
   --brand-soft-border: #BFDBFE;
-  --brand-solid: #2563EB;
-  --brand-solid-hover: #1D4ED8;
+  --brand-solid: #0F172A;
+  --brand-solid-hover: #1E293B;
   --brand-solid-fg: #FFFFFF;
+  --accent-signal: #2563EB;
+  --accent-signal-soft: rgba(37, 99, 235, 0.08);
+  --accent-signal-border: rgba(37, 99, 235, 0.24);
+  /* Legacy alias preserved for any component references */
+  --accent-indigo: #2563EB;
+  --accent-sky: #0284C7;
 
   /* Focus ring */
   --focus-ring: #2563EB;
   --focus-ring-offset: #FFFFFF;
 
-  /* Semantic states (text >= 4.5:1 on white/canvas) */
+  /* Semantic Telemetry States (strictly paired with icon + text, never hue-only) */
   --status-up: #047857;
-  --status-up-solid: #10B981;
+  --status-up-solid: #059669;
   --status-up-bg: #ECFDF5;
   --status-up-border: #A7F3D0;
 
   --status-degraded: #B45309;
-  --status-degraded-solid: #F59E0B;
+  --status-degraded-solid: #D97706;
   --status-degraded-bg: #FFFBEB;
   --status-degraded-border: #FDE68A;
 
@@ -72,12 +79,12 @@
   --status-down-bg: #FEF2F2;
   --status-down-border: #FECACA;
 
-  --status-muted: #475569;
+  --status-muted: #526075;
   --status-muted-solid: #CBD5E1;
   --status-muted-bg: #F1F5F9;
-  --status-muted-border: #CBD5E1;
+  --status-muted-border: #E2E8F0;
 
-  /* Spacing scale */
+  /* Spacing & Radius Scale (Architectural precision, zero bubble pills) */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -88,17 +95,16 @@
   --space-10: 2.5rem;
   --space-12: 3rem;
 
-  /* Border radius */
   --radius-sm: 0.375rem;
   --radius-md: 0.5rem;
   --radius-lg: 0.75rem;
   --radius-xl: 1rem;
 
-  /* Shadows */
-  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.05);
-  --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
-  --shadow-md: 0 4px 12px rgba(15, 23, 42, 0.08), 0 2px 4px rgba(15, 23, 42, 0.04);
-  --shadow-lg: 0 16px 32px rgba(15, 23, 42, 0.14), 0 4px 10px rgba(15, 23, 42, 0.06);
+  /* Single-elevation subtle shadows */
+  --shadow-xs: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.05), 0 1px 2px rgba(15, 23, 42, 0.03);
+  --shadow-md: 0 10px 26px rgba(15, 23, 42, 0.07), 0 2px 6px rgba(15, 23, 42, 0.04);
+  --shadow-lg: 0 20px 48px rgba(15, 23, 42, 0.10), 0 4px 12px rgba(15, 23, 42, 0.04);
 
   /* Typography scale */
   --text-size-xs: 0.75rem;
@@ -118,10 +124,10 @@
   --font-weight-extrabold: 800;
 
   /* Transitions */
-  --duration-fast: 120ms;
-  --duration-base: 180ms;
-  --duration-slow: 260ms;
-  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --duration-fast: 140ms;
+  --duration-base: 200ms;
+  --duration-slow: 280ms;
+  --ease-standard: cubic-bezier(0.16, 1, 0.3, 1);
 
   /* Layering */
   --z-dropdown: 40;
@@ -129,92 +135,100 @@
   --z-dialog: 60;
   --z-toast: 70;
 
-  /* Charts */
-  --chart-primary: #2563EB;
-  --chart-secondary: #0EA5E9;
-  --chart-grid: #E2E8F0;
-  --chart-tick: #475569;
+  /* Telemetry Charts */
+  --chart-primary: #0F172A;
+  --chart-secondary: #2563EB;
+  --chart-bar-muted: #E2E8F0;
+  --chart-grid: #ECEEF2;
+  --chart-tick: #526075;
   --chart-tooltip-bg: #FFFFFF;
-  --chart-tooltip-border: #CBD5E1;
+  --chart-tooltip-border: #D2D6E0;
   --chart-tooltip-text: #0F172A;
-  --chart-area-start: rgba(37, 99, 235, 0.22);
+  --chart-area-start: rgba(37, 99, 235, 0.20);
   --chart-area-end: rgba(37, 99, 235, 0.01);
-  --chart-status-up: #10B981;
-  --chart-status-degraded: #F59E0B;
+  --chart-status-up: #059669;
+  --chart-status-degraded: #D97706;
   --chart-status-down: #DC2626;
 }
 
 .dark {
   color-scheme: dark;
 
-  /* Surfaces */
-  --surface-canvas: #0B1120;
-  --surface-elevated: #111827;
-  --surface-subtle: #1E293B;
+  /* Deep Observability Slate (rich midnight workspace, never #000000) */
+  --surface-canvas: #0B0E14;
+  --surface-elevated: #111622;
+  --surface-subtle: #171D2B;
+  --surface-input: #141925;
   --surface-inverse: #F8FAFC;
-  --surface-overlay: rgba(2, 6, 23, 0.72);
+  --surface-overlay: rgba(4, 6, 12, 0.78);
 
-  /* Borders */
-  --border-subtle: #1E293B;
-  --border-default: #334155;
-  --border-strong: #475569;
+  /* Crisp Dark Hairlines */
+  --border-subtle: #222938;
+  --border-default: #313B4F;
+  --border-strong: #64748B;
 
-  /* Typography colors (WCAG AA tuned) */
-  --text-primary: #F1F5F9;
+  /* Typography colors with optical compensation */
+  --text-primary: #F8FAFC;
   --text-secondary: #CBD5E1;
   --text-muted: #94A3B8;
   --text-inverse: #0F172A;
 
-  /* Loop cobalt brand */
-  --brand-primary: #3B82F6;
-  --brand-hover: #60A5FA;
+  /* Crisp High-Contrast Actions + Cobalt Telemetry */
+  --brand-primary: #F8FAFC;
+  --brand-hover: #E2E8F0;
   --brand-soft: rgba(59, 130, 246, 0.14);
-  --brand-soft-border: rgba(59, 130, 246, 0.35);
-  --brand-solid: #2563EB;
-  --brand-solid-hover: #1D4ED8;
-  --brand-solid-fg: #FFFFFF;
+  --brand-soft-border: rgba(59, 130, 246, 0.34);
+  --brand-solid: #F8FAFC;
+  --brand-solid-hover: #E2E8F0;
+  --brand-solid-fg: #0F172A;
+  --accent-signal: #60A5FA;
+  --accent-signal-soft: rgba(59, 130, 246, 0.12);
+  --accent-signal-border: rgba(96, 165, 250, 0.32);
+  --accent-indigo: #60A5FA;
+  --accent-sky: #38BDF8;
 
   /* Focus ring */
   --focus-ring: #60A5FA;
-  --focus-ring-offset: #0B1120;
+  --focus-ring-offset: #0B0E14;
 
-  /* Semantic states (text >= 4.5:1 on dark elevated/canvas) */
+  /* Semantic states */
   --status-up: #34D399;
   --status-up-solid: #10B981;
   --status-up-bg: rgba(16, 185, 129, 0.12);
-  --status-up-border: rgba(16, 185, 129, 0.32);
+  --status-up-border: rgba(16, 185, 129, 0.34);
 
   --status-degraded: #FBBF24;
   --status-degraded-solid: #F59E0B;
   --status-degraded-bg: rgba(245, 158, 11, 0.12);
-  --status-degraded-border: rgba(245, 158, 11, 0.32);
+  --status-degraded-border: rgba(245, 158, 11, 0.34);
 
   --status-down: #F87171;
   --status-down-solid: #EF4444;
   --status-down-bg: rgba(239, 68, 68, 0.12);
-  --status-down-border: rgba(239, 68, 68, 0.35);
+  --status-down-border: rgba(239, 68, 68, 0.36);
 
   --status-muted: #94A3B8;
   --status-muted-solid: #334155;
-  --status-muted-bg: rgba(148, 163, 184, 0.1);
+  --status-muted-bg: rgba(148, 163, 184, 0.10);
   --status-muted-border: #334155;
 
   /* Shadows */
-  --shadow-xs: 0 1px 2px rgba(2, 6, 23, 0.35);
-  --shadow-sm: 0 1px 3px rgba(2, 6, 23, 0.45), 0 1px 2px rgba(2, 6, 23, 0.3);
-  --shadow-md: 0 6px 16px rgba(2, 6, 23, 0.5), 0 2px 6px rgba(2, 6, 23, 0.35);
-  --shadow-lg: 0 20px 40px rgba(2, 6, 23, 0.65), 0 6px 14px rgba(2, 6, 23, 0.4);
+  --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.45);
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.50), 0 1px 2px rgba(0, 0, 0, 0.36);
+  --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.60), 0 2px 8px rgba(0, 0, 0, 0.42);
+  --shadow-lg: 0 24px 56px rgba(0, 0, 0, 0.72), 0 6px 16px rgba(0, 0, 0, 0.48);
 
   /* Charts */
-  --chart-primary: #3B82F6;
-  --chart-secondary: #38BDF8;
-  --chart-grid: #1E293B;
+  --chart-primary: #E2E8F0;
+  --chart-secondary: #60A5FA;
+  --chart-bar-muted: #1E2534;
+  --chart-grid: #1E2534;
   --chart-tick: #94A3B8;
-  --chart-tooltip-bg: #0F172A;
-  --chart-tooltip-border: #334155;
-  --chart-tooltip-text: #F1F5F9;
-  --chart-area-start: rgba(59, 130, 246, 0.28);
-  --chart-area-end: rgba(59, 130, 246, 0.02);
+  --chart-tooltip-bg: #111622;
+  --chart-tooltip-border: #313B4F;
+  --chart-tooltip-text: #F8FAFC;
+  --chart-area-start: rgba(96, 165, 250, 0.28);
+  --chart-area-end: rgba(96, 165, 250, 0.02);
   --chart-status-up: #10B981;
   --chart-status-degraded: #F59E0B;
   --chart-status-down: #EF4444;
@@ -229,6 +243,10 @@
     scroll-padding-top: 5rem;
     -webkit-font-smoothing: antialiased;
     -moz-osx-font-smoothing: grayscale;
+  }
+
+  .dark body {
+    letter-spacing: 0.006em;
   }
 
   h1, h2, h3, h4, h5, h6 {
@@ -251,6 +269,168 @@
     outline: 2px solid var(--focus-ring);
     outline-offset: 2px;
   }
+
+  .skip-link {
+    position: absolute;
+    left: -9999px;
+    top: 0.75rem;
+    z-index: 100;
+    padding: 0.625rem 1rem;
+    border-radius: var(--radius-md);
+    background: var(--surface-inverse);
+    color: var(--text-inverse);
+    font-size: 0.875rem;
+    font-weight: 600;
+    box-shadow: var(--shadow-md);
+  }
+
+  .skip-link:focus {
+    left: 0.75rem;
+    outline: 2px solid var(--focus-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* Precision engineering grid backdrop (subtle neutral coordinate lines) */
+.loop-instrument-grid {
+  background-color: var(--surface-canvas);
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.032) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.032) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.dark .loop-instrument-grid {
+  background-color: var(--surface-canvas);
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+.loop-surface-panel {
+  background-color: var(--surface-subtle);
+  background-image:
+    linear-gradient(to right, rgba(15, 23, 42, 0.028) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(15, 23, 42, 0.028) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+.dark .loop-surface-panel {
+  background-color: #0E131D;
+  background-image:
+    linear-gradient(to right, rgba(148, 163, 184, 0.04) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(148, 163, 184, 0.04) 1px, transparent 1px);
+  background-size: 28px 28px;
+}
+
+/* Crisp signal hairline accent for top instrument rules */
+.loop-signal-hairline {
+  background-image: linear-gradient(90deg, #2563EB 0%, rgba(37, 99, 235, 0.32) 48%, transparent 100%);
+}
+
+.dark .loop-signal-hairline {
+  background-image: linear-gradient(90deg, #60A5FA 0%, rgba(96, 165, 250, 0.32) 48%, transparent 100%);
+}
+
+/* Continuous right-to-left marquee for self-hosted engineering stack */
+@keyframes loop-marquee-rtl {
+  from {
+    transform: translateX(0%);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+
+.loop-marquee-mask {
+  mask-image: linear-gradient(to right, transparent 0%, black 6%, black 94%, transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0%, black 6%, black 94%, transparent 100%);
+}
+
+.loop-marquee-track {
+  display: flex;
+  width: max-content;
+  will-change: transform;
+  animation: loop-marquee-rtl 42s linear infinite;
+}
+
+.loop-marquee-container:hover .loop-marquee-track,
+.loop-marquee-container:focus-within .loop-marquee-track {
+  animation-play-state: paused;
+}
+
+/* Subtle live telemetry ping strictly for active running background worker */
+@keyframes loop-telemetry-ping {
+  0%, 100% {
+    opacity: 0.75;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.25;
+    transform: scale(1.65);
+  }
+}
+
+.loop-worker-ping {
+  animation: loop-telemetry-ping 2.2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* Micro-interaction settling curves (<= 200ms routine feedback) */
+@keyframes loop-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes loop-scale-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px) scale(0.995);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes loop-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes loop-slide-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+
+.loop-fade-in {
+  animation: loop-fade-in var(--duration-base) var(--ease-standard) both;
+}
+
+.loop-scale-in {
+  animation: loop-scale-in var(--duration-base) var(--ease-standard) both;
+}
+
+.loop-toast-in {
+  animation: loop-toast-in var(--duration-base) var(--ease-standard) both;
+}
+
+.loop-slide-in-left {
+  animation: loop-slide-in-left var(--duration-slow) var(--ease-standard) both;
 }
 
 /* Respect reduced motion preferences */

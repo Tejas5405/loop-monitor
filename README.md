@@ -62,10 +62,12 @@ docker compose down
 
 ## Documentation
 
+- [Local macOS & VS Code Setup](docs/LOCAL_SETUP.md)
 - [VS Code Setup Guide (macOS)](docs/VS_CODE_SETUP.md)
 - [ZIP Export Guide](docs/ZIP_EXPORT_GUIDE.md)
 - [Local Development Guide](docs/LOCAL_DEVELOPMENT.md)
 - [Environment Variables Reference](docs/ENVIRONMENT_VARIABLES.md)
+- [Reference Theme Audit (Phase 8)](docs/REFERENCE_THEME_AUDIT.md)
 - [Production Deployment Guide](docs/PRODUCTION_DEPLOYMENT.md)
 - [Release Checklist](docs/RELEASE_CHECKLIST.md)
 - [Troubleshooting Guide](docs/TROUBLESHOOTING.md)
@@ -73,11 +75,17 @@ docker compose down
 - [Architecture](docs/ARCHITECTURE.md)
 - [API Documentation](docs/API_DOCUMENTATION.md)
 - [AWS Cost Estimation](docs/COST_ESTIMATION.md)
+- [Accessibility (WCAG 2.2 AA)](docs/ACCESSIBILITY.md)
+- [Performance & Bundle Analysis](docs/PERFORMANCE.md)
+- [Responsive Testing Matrix](docs/RESPONSIVE_TESTING.md)
+- [UI/UX QA Report & Demo Script](docs/UI_QA.md)
+- [Google Sign-In Setup](docs/GOOGLE_AUTH_SETUP.md)
 - [Security Model](SECURITY.md)
 
 ## Known Limitations
 
 - PostgreSQL 16 and Docker Compose runtime tests cannot execute inside environments without Docker/PostgreSQL installed; run them on macOS or via `.github/workflows/ci.yml`.
+- Google Sign-In requires `GOOGLE_CLIENT_ID` and authorized origins; outbound email alerts require `SMTP_HOST` (otherwise alerts honestly record as `Logged (dev)`).
 - AWS resources are defined in `infrastructure/terraform/` but are **not** provisioned automatically.
 
 ## License

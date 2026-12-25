@@ -7,7 +7,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import express, { type NextFunction, type Request, type Response } from 'express';
+import { pathToFileURL } from 'node:url';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { createServer as createViteServer } from 'vite';
 import { z } from 'zod';
 import { buildAvailabilityBuckets, computeUptimeMetrics } from './server/analytics';
@@ -35,6 +36,19 @@ import {
   toUserRow,
   type UserRow,
 } from './server/db';
+import {
+  getGoogleClientId,
+  GoogleAuthError,
+  validateAuthRequestOrigin,
+  verifyGoogleIdToken,
+} from './server/google-auth';
+import {
+  IdentityConflictError,
+  linkGoogleIdentityToUser,
+  listUserIdentities,
+  resolveOrCreateGoogleUser,
+  unlinkGoogleIdentityFromUser,
+} from './server/google-auth-service';
 import { logStructured, metrics } from './server/metrics';
 import { dispatchNotification, isSmtpConfigured, retryNotification } from './server/notifications';
 import { loopOpenApiSpec } from './server/openapi';
@@ -50,84 +64,130 @@ interface AuthenticatedRequest extends Request {
   traceId?: string;
 }
 
+export interface CreateAppOptions {
+  enableEmbeddedWorker?: boolean;
+  registerTestRoutes?: (app: Express) => void;
+}
+
+// Forward both synchronous and rejected async route promises into Express error middleware
+export function asyncHandler(
+  fn: (req: AuthenticatedRequest, res: Response, next: NextFunction) => Promise<void> | void
+) {
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    try {
+      Promise.resolve(fn(req, res, next)).catch(next);
+    } catch (err) {
+      next(err);
+    }
+  };
+}
+
+function getRequestId(req: Request, res?: Response): string {
+  const authed = req as AuthenticatedRequest;
+  if (authed.traceId) return authed.traceId;
+  const headerId = typeof res?.getHeader('X-Request-Id') === 'string'
+    ? (res.getHeader('X-Request-Id') as string)
+    : undefined;
+  return headerId || crypto.randomUUID();
+}
+
+function sendSafeError(
+  res: Response,
+  req: Request,
+  status: number,
+  message: string,
+  extra?: Record<string, unknown>
+): void {
+  const requestId = getRequestId(req, res);
+  res.status(status).json({
+    error: message,
+    requestId,
+    ...(extra ?? {}),
+  });
+}
+
 const appConfig = validateStartupConfig(process.env, 'api');
 const PORT = appConfig.port;
 const isProduction = appConfig.isProduction;
 
-// Background monitoring worker (started ONLY when ENABLE_EMBEDDED_WORKER resolves true;
-// production/Docker/ECS run `server/worker-main.ts` as a separate service)
-const worker = appConfig.enableEmbeddedWorker ? new LoopWorker() : null;
+export function createApp(options: CreateAppOptions = {}): {
+  app: Express;
+  worker: LoopWorker | null;
+} {
+  const enableWorker =
+    options.enableEmbeddedWorker !== undefined
+      ? options.enableEmbeddedWorker
+      : appConfig.enableEmbeddedWorker;
 
-// Forward rejected async route promises into Express 4 error middleware
-function asyncHandler(
-  fn: (req: AuthenticatedRequest, res: Response, next: NextFunction) => Promise<void> | void
-) {
-  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-    Promise.resolve(fn(req, res, next)).catch(next);
-  };
-}
+  // Background monitoring worker (started ONLY when embedded worker mode is enabled)
+  const worker = enableWorker ? new LoopWorker() : null;
 
-const app = express();
-app.disable('x-powered-by');
-app.set('trust proxy', 1);
+  const app = express();
+  app.disable('x-powered-by');
+  app.set('trust proxy', 1);
 
-// Capture rawBody for HMAC webhook signature verification
-app.use(
-  express.json({
-    limit: '1mb',
-    verify: (req, _res, buf) => {
-      (req as AuthenticatedRequest).rawBody = buf.toString('utf8');
-    },
-  })
-);
+  // Capture rawBody for HMAC webhook signature verification
+  app.use(
+    express.json({
+      limit: '1mb',
+      verify: (req, _res, buf) => {
+        (req as AuthenticatedRequest).rawBody = buf.toString('utf8');
+      },
+    })
+  );
 
-// Security headers & OpenTelemetry-compatible trace propagation
-app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
-  const incomingTrace = req.header('traceparent');
-  const traceId = req.header('x-request-id') || crypto.randomUUID();
-  req.traceId = traceId;
-  res.setHeader('X-Request-Id', traceId);
-  if (incomingTrace) {
-    res.setHeader('traceparent', incomingTrace);
-  }
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-  res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
-
-  // Strict explicit CORS allowlist (never wildcard '*' on authenticated endpoints)
-  const requestOrigin = req.header('origin');
-  if (requestOrigin && appConfig.allowedOrigins.includes(requestOrigin)) {
-    res.setHeader('Access-Control-Allow-Origin', requestOrigin);
-    res.setHeader('Vary', 'Origin');
-    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
-    res.setHeader(
-      'Access-Control-Allow-Headers',
-      'Content-Type, Authorization, X-Request-Id, traceparent'
-    );
-    if (req.method === 'OPTIONS') {
-      res.status(204).end();
-      return;
+  // Security headers & correlation ID propagation
+  app.use((req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    const incomingTrace = req.header('traceparent');
+    const traceId = req.header('x-request-id')?.trim() || crypto.randomUUID();
+    req.traceId = traceId;
+    res.setHeader('X-Request-Id', traceId);
+    if (incomingTrace) {
+      res.setHeader('traceparent', incomingTrace);
     }
-  }
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+    res.setHeader('Permissions-Policy', 'geolocation=(), microphone=(), camera=()');
+    if (req.path.startsWith('/api/auth/') || req.path.startsWith('/api/account')) {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Pragma', 'no-cache');
+    }
 
-  const start = Date.now();
-  res.on('finish', () => {
-    if (req.path.startsWith('/api/')) {
-      metrics.httpRequestsTotal += 1;
-      if (res.statusCode >= 400) {
-        metrics.httpErrorsTotal += 1;
+    // Strict explicit CORS allowlist (never wildcard '*' on authenticated endpoints)
+    const requestOrigin = req.header('origin');
+    if (requestOrigin && appConfig.allowedOrigins.includes(requestOrigin)) {
+      res.setHeader('Access-Control-Allow-Origin', requestOrigin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'GET,POST,PUT,PATCH,DELETE,OPTIONS');
+      res.setHeader(
+        'Access-Control-Allow-Headers',
+        'Content-Type, Authorization, X-Request-Id, X-Requested-With, traceparent'
+      );
+      if (req.method === 'OPTIONS') {
+        res.status(204).end();
+        return;
       }
-      logStructured('info', 'loop-api', 'http_request', {
-        traceId,
-        method: req.method,
-        path: req.path,
-        status: res.statusCode,
-        durationMs: Date.now() - start,
-      });
     }
+
+    const start = Date.now();
+    res.on('finish', () => {
+      if (req.path.startsWith('/api/')) {
+        metrics.httpRequestsTotal += 1;
+        if (res.statusCode >= 400) {
+          metrics.httpErrorsTotal += 1;
+        }
+        logStructured('info', 'loop-api', 'http_request', {
+          requestId: traceId,
+          traceId,
+          method: req.method,
+          path: req.path,
+          status: res.statusCode,
+          durationMs: Date.now() - start,
+        });
+      }
+    });
+    next();
   });
-  next();
-});
 
 // Public user projection (never exposes passwordHash or webhookSecret unless explicitly requested)
 async function toSafeUser(user: UserRow, includeWebhookSecret = false) {
@@ -136,6 +196,7 @@ async function toSafeUser(user: UserRow, includeWebhookSecret = false) {
     'SELECT COUNT(*) AS count FROM monitors WHERE user_id = ?',
     [user.id]
   );
+  const identities = await listUserIdentities(db, user.id);
 
   return {
     id: user.id,
@@ -147,6 +208,8 @@ async function toSafeUser(user: UserRow, includeWebhookSecret = false) {
     monitorQuota: user.monitor_quota,
     monitorsUsed: Number(countRow?.count ?? 0),
     createdAt: user.created_at,
+    hasPassword: Boolean(user.password_hash),
+    linkedProviders: identities.map((row) => row.provider),
     ...(includeWebhookSecret ? { webhookSecret: user.webhook_secret } : {}),
   };
 }
@@ -233,20 +296,17 @@ app.get('/api/health', (_req: Request, res: Response) => {
 
 app.get(
   '/api/health/ready',
-  asyncHandler(async (_req: Request, res: Response) => {
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
     try {
       const db = getDb();
       await db.ping();
       res.json({
         status: 'ready',
         database: 'connected',
-        dialect: db.dialect,
         worker: worker
           ? {
               mode: 'embedded',
               running: worker.isRunning(),
-              workerId: worker.getWorkerId(),
-              queueProvider: queueProvider.name,
               dueChecks: await queueProvider.getDueCount(),
               lastCycleMs: metrics.workerLastCycleMs,
               lastRunAt: metrics.workerLastRunAt || null,
@@ -254,15 +314,20 @@ app.get(
           : {
               mode: 'external',
               running: null,
-              queueProvider: queueProvider.name,
               dueChecks: await queueProvider.getDueCount(),
             },
         smtpConfigured: isSmtpConfigured(),
       });
     } catch (err) {
+      const requestId = getRequestId(req, res);
+      logStructured('error', 'loop-api', 'health_ready_failed', {
+        requestId,
+        error: err instanceof Error ? err.message : 'Database check failed',
+      });
       res.status(503).json({
         status: 'not_ready',
-        error: err instanceof Error ? err.message : 'Database check failed',
+        error: 'Service dependencies are currently unavailable.',
+        requestId,
       });
     }
   })
@@ -316,7 +381,7 @@ function createRateLimiter(options: { windowMs: number; maxRequests: number; key
     if (recent.length >= maxRequests) {
       const retryAfterSec = Math.max(1, Math.ceil((recent[0] + windowMs - now) / 1000));
       res.setHeader('Retry-After', String(retryAfterSec));
-      res.status(429).json({ error: 'Too many requests. Please slow down and try again.' });
+      sendSafeError(res, req, 429, 'Too many requests. Please slow down and try again.');
       return;
     }
 
@@ -478,6 +543,87 @@ app.get(
   })
 );
 
+const googleAuthSchema = z.object({
+  credential: z.string().min(1).max(8192),
+  nonce: z.string().min(1).max(256).optional(),
+});
+
+app.get('/api/auth/google/config', (_req: Request, res: Response) => {
+  const clientId = getGoogleClientId();
+  res.json({
+    configured: Boolean(clientId),
+    clientId,
+  });
+});
+
+app.post(
+  '/api/auth/google',
+  authRateLimit,
+  asyncHandler(async (req: Request, res: Response) => {
+    const originCheck = validateAuthRequestOrigin(req, appConfig.allowedOrigins);
+    if (!originCheck.ok) {
+      res.status(403).json({ error: originCheck.reason });
+      return;
+    }
+
+    const parsed = googleAuthSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'A valid Google sign-in credential is required.' });
+      return;
+    }
+
+    let verified;
+    try {
+      verified = await verifyGoogleIdToken(parsed.data.credential, {
+        expectedNonce: parsed.data.nonce,
+      });
+    } catch (err) {
+      if (err instanceof GoogleAuthError) {
+        logStructured('warn', 'loop-api', 'google_auth_rejected', {
+          code: err.code,
+          status: err.httpStatus,
+        });
+        res.status(err.httpStatus).json({ error: err.message, code: err.code });
+        return;
+      }
+      throw err;
+    }
+
+    const db = getDb();
+    let result;
+    try {
+      result = await resolveOrCreateGoogleUser(db, verified, {
+        defaultQuota: Number(process.env.PULSE_DEFAULT_QUOTA_PER_USER || 25),
+      });
+    } catch (err) {
+      if (err instanceof IdentityConflictError) {
+        logStructured('info', 'loop-api', 'google_auth_conflict', {
+          code: err.code,
+          status: err.statusCode,
+        });
+        res.status(err.statusCode).json({ error: err.message, code: err.code });
+        return;
+      }
+      throw err;
+    }
+
+    const { token, payload } = createAccessToken({
+      id: result.user.id,
+      email: result.user.email,
+      role: result.user.role,
+    });
+
+    logStructured('info', 'loop-api', result.created ? 'user_registered_google' : 'user_login_google', {
+      userId: result.user.id,
+    });
+    res.status(result.created ? 201 : 200).json({
+      token,
+      expiresAt: payload.exp * 1000,
+      user: await toSafeUser(result.user, true),
+    });
+  })
+);
+
 // ---------------------------------------------------------------------------
 // Account Settings
 // ---------------------------------------------------------------------------
@@ -559,6 +705,12 @@ app.post(
       return;
     }
     const user = req.user!;
+    if (!user.password_hash) {
+      res.status(400).json({
+        error: 'This account uses Google Sign-In and does not have a password set.',
+      });
+      return;
+    }
     if (!verifyPassword(parsed.data.currentPassword, user.password_hash)) {
       res.status(400).json({ error: 'Current password is incorrect.' });
       return;
@@ -569,6 +721,124 @@ app.post(
       user.id,
     ]);
     res.json({ ok: true });
+  })
+);
+
+function toApiIdentity(row: {
+  id: string;
+  provider: string;
+  provider_email: string;
+  created_at: number;
+  updated_at: number;
+}) {
+  return {
+    id: row.id,
+    provider: row.provider,
+    providerEmail: row.provider_email,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+app.get(
+  '/api/account/identities',
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const db = getDb();
+    const user = req.user!;
+    const identities = await listUserIdentities(db, user.id);
+    res.json({
+      hasPassword: Boolean(user.password_hash),
+      identities: identities.map(toApiIdentity),
+    });
+  })
+);
+
+app.post(
+  '/api/account/identities/google',
+  authRateLimit,
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const originCheck = validateAuthRequestOrigin(req, appConfig.allowedOrigins);
+    if (!originCheck.ok) {
+      res.status(403).json({ error: originCheck.reason });
+      return;
+    }
+
+    const parsed = googleAuthSchema.safeParse(req.body);
+    if (!parsed.success) {
+      res.status(400).json({ error: 'A valid Google sign-in credential is required.' });
+      return;
+    }
+
+    let verified;
+    try {
+      verified = await verifyGoogleIdToken(parsed.data.credential, {
+        expectedNonce: parsed.data.nonce,
+      });
+    } catch (err) {
+      if (err instanceof GoogleAuthError) {
+        logStructured('warn', 'loop-api', 'google_link_rejected', {
+          code: err.code,
+          status: err.httpStatus,
+          userId: req.user!.id,
+        });
+        res.status(err.httpStatus).json({ error: err.message, code: err.code });
+        return;
+      }
+      throw err;
+    }
+
+    const db = getDb();
+    try {
+      await linkGoogleIdentityToUser(db, req.user!, verified);
+    } catch (err) {
+      if (err instanceof IdentityConflictError) {
+        res.status(err.statusCode).json({ error: err.message, code: err.code });
+        return;
+      }
+      throw err;
+    }
+
+    const identities = await listUserIdentities(db, req.user!.id);
+    logStructured('info', 'loop-api', 'google_identity_linked', { userId: req.user!.id });
+    res.status(201).json({
+      hasPassword: Boolean(req.user!.password_hash),
+      identities: identities.map(toApiIdentity),
+      user: await toSafeUser(req.user!, true),
+    });
+  })
+);
+
+app.delete(
+  '/api/account/identities/google',
+  authRateLimit,
+  requireAuth,
+  asyncHandler(async (req: AuthenticatedRequest, res: Response) => {
+    const originCheck = validateAuthRequestOrigin(req, appConfig.allowedOrigins);
+    if (!originCheck.ok) {
+      res.status(403).json({ error: originCheck.reason });
+      return;
+    }
+
+    const db = getDb();
+    try {
+      await unlinkGoogleIdentityFromUser(db, req.user!);
+    } catch (err) {
+      if (err instanceof IdentityConflictError) {
+        res.status(err.statusCode).json({ error: err.message, code: err.code });
+        return;
+      }
+      throw err;
+    }
+
+    const identities = await listUserIdentities(db, req.user!.id);
+    logStructured('info', 'loop-api', 'google_identity_unlinked', { userId: req.user!.id });
+    res.json({
+      hasPassword: Boolean(req.user!.password_hash),
+      identities: identities.map(toApiIdentity),
+      user: await toSafeUser(req.user!, true),
+    });
   })
 );
 
@@ -675,14 +945,14 @@ app.get(
         ? {
             mode: 'embedded',
             running: worker.isRunning(),
-            queueProvider: queueProvider.name,
+            queueProvider: 'background-scheduler',
             lastRunAt: metrics.workerLastRunAt || null,
             lastCycleMs: metrics.workerLastCycleMs,
           }
         : {
             mode: 'external',
             running: null,
-            queueProvider: queueProvider.name,
+            queueProvider: 'background-scheduler',
             lastRunAt: null,
             lastCycleMs: 0,
           },
@@ -1162,7 +1432,13 @@ app.post(
         incidentAction: outcome.incidentAction,
       });
     } catch (err) {
-      res.status(500).json({ error: err instanceof Error ? err.message : 'Check execution failed.' });
+      const requestId = getRequestId(req, res);
+      logStructured('error', 'loop-api', 'monitor_check_failed', {
+        requestId,
+        monitorId: monitor.id,
+        error: err instanceof Error ? err.message : 'Check execution failed',
+      });
+      sendSafeError(res, req, 500, 'Unable to execute monitor check right now. Please try again.');
     }
   })
 );
@@ -1507,6 +1783,17 @@ app.post(
         )
       : false;
 
+    if (!targetUser && !process.env.GITHUB_WEBHOOK_SECRET) {
+      metrics.webhookEventsRejected += 1;
+      logStructured('warn', 'loop-api', 'webhook_rejected', {
+        requestId: getRequestId(req, res),
+        statusCode: 401,
+        reason: 'unknown_target_or_unconfigured',
+      });
+      sendSafeError(res, req, 401, 'Webhook verification failed.');
+      return;
+    }
+
     const verification = verifyWebhookRequest({
       secret,
       rawBody,
@@ -1519,10 +1806,11 @@ app.post(
     if (!verification.valid) {
       metrics.webhookEventsRejected += 1;
       logStructured('warn', 'loop-api', 'webhook_rejected', {
+        requestId: getRequestId(req, res),
         statusCode: verification.statusCode,
         reason: verification.reason,
       });
-      res.status(verification.statusCode).json({ error: verification.reason });
+      sendSafeError(res, req, verification.statusCode, verification.reason || 'Webhook verification failed.');
       return;
     }
 
@@ -1799,34 +2087,80 @@ app.get(
   })
 );
 
+if (options.registerTestRoutes) {
+  options.registerTestRoutes(app);
+}
+
 // ---------------------------------------------------------------------------
 // Unknown API route handler
 // ---------------------------------------------------------------------------
 
-app.use('/api/*', (_req: Request, res: Response) => {
-  res.status(404).json({ error: 'API endpoint not found.' });
+app.use('/api/*', (req: Request, res: Response) => {
+  sendSafeError(res, req, 404, 'API endpoint not found.');
 });
 
-// Error handler
-app.use((err: Error, req: AuthenticatedRequest, res: Response, _next: NextFunction) => {
-  logStructured('error', 'loop-api', 'unhandled_error', {
-    traceId: req.traceId,
-    message: err.message,
-  });
-  res.status(500).json({ error: 'Internal server error.' });
-});
+// Centralized production-safe error handler
+app.use(
+  (
+    err: Error & { status?: number; statusCode?: number; type?: string },
+    req: AuthenticatedRequest,
+    res: Response,
+    _next: NextFunction
+  ) => {
+    const requestId = getRequestId(req, res);
+
+    if (res.headersSent) {
+      return;
+    }
+
+    if (err?.type === 'entity.parse.failed' || (err instanceof SyntaxError && err.status === 400)) {
+      logStructured('warn', 'loop-api', 'malformed_json_request', {
+        requestId,
+        method: req.method,
+        path: req.path,
+      });
+      sendSafeError(res, req, 400, 'Malformed JSON request body.');
+      return;
+    }
+
+    if (err?.type === 'entity.too.large' || err?.status === 413 || err?.statusCode === 413) {
+      logStructured('warn', 'loop-api', 'payload_too_large', {
+        requestId,
+        method: req.method,
+        path: req.path,
+      });
+      sendSafeError(res, req, 413, 'Request payload exceeds the allowed size limit.');
+      return;
+    }
+
+    logStructured('error', 'loop-api', 'unhandled_error', {
+      requestId,
+      traceId: requestId,
+      method: req.method,
+      path: req.path,
+      errorName: err?.name || 'Error',
+      message: err?.message || 'Unknown error',
+    });
+
+    sendSafeError(res, req, 500, 'Something went wrong. Please try again.');
+  }
+);
+
+  return { app, worker };
+}
 
 // ---------------------------------------------------------------------------
 // Frontend Hosting (Vite dev middleware or static dist/)
 // ---------------------------------------------------------------------------
 
-async function startServer() {
+export async function startServer() {
   for (const warning of appConfig.warnings) {
     logStructured('warn', 'loop-api', 'config_warning', { message: warning });
   }
 
   // PostgreSQL connection is strictly enforced in production (fail fast, no SQLite fallback)
   const db = await initDb();
+  const { app, worker } = createApp();
   logStructured('info', 'loop-api', 'database_initialized', {
     dialect: db.dialect,
     mode: appConfig.mode,
@@ -1898,9 +2232,15 @@ async function startServer() {
   process.on('SIGTERM', () => void shutdown());
 }
 
-startServer().catch((err) => {
-  logStructured('error', 'loop-api', 'startup_failed', {
-    error: err instanceof Error ? err.message : String(err),
+const isDirectExecution =
+  typeof process.argv[1] === 'string' &&
+  pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url;
+
+if (isDirectExecution) {
+  startServer().catch((err) => {
+    logStructured('error', 'loop-api', 'startup_failed', {
+      error: err instanceof Error ? err.message : String(err),
+    });
+    process.exit(1);
   });
-  process.exit(1);
-});
+}

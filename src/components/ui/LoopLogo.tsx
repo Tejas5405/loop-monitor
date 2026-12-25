@@ -5,7 +5,7 @@ export interface LoopLogoProps {
 }
 
 /**
- * Official Loop infinity mark. Preserves brand geometry and light/dark cobalt gradient.
+ * Official Loop infinity mark. Preserves brand geometry and refined monochrome/indigo aura stops.
  */
 export function LoopLogo({ className = 'w-6 h-6' }: LoopLogoProps) {
   const gradId = React.useId();
@@ -18,9 +18,9 @@ export function LoopLogo({ className = 'w-6 h-6' }: LoopLogoProps) {
     >
       <defs>
         <linearGradient id={gradId} x1="3" y1="9" x2="29" y2="23" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" className="[stop-color:#1D4ED8] dark:[stop-color:#60A5FA]" />
-          <stop offset="52%" className="[stop-color:#2563EB] dark:[stop-color:#3B82F6]" />
-          <stop offset="100%" className="[stop-color:#0EA5E9] dark:[stop-color:#38BDF8]" />
+          <stop offset="0%" className="[stop-color:#0A0A0A] dark:[stop-color:#FAFAFA]" />
+          <stop offset="52%" className="[stop-color:#4F46E5] dark:[stop-color:#818CF8]" />
+          <stop offset="100%" className="[stop-color:#0284C7] dark:[stop-color:#38BDF8]" />
         </linearGradient>
       </defs>
       <path

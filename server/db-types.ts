@@ -11,13 +11,23 @@ export interface UserRow {
   id: string;
   email: string;
   full_name: string;
-  password_hash: string;
+  password_hash: string | null;
   role: 'user' | 'admin';
   status_page_slug: string;
   status_page_title: string;
   webhook_secret: string;
   monitor_quota: number;
   created_at: number;
+}
+
+export interface UserIdentityRow {
+  id: string;
+  user_id: string;
+  provider: string;
+  provider_subject: string;
+  provider_email: string;
+  created_at: number;
+  updated_at: number;
 }
 
 export interface MonitorRow {
@@ -219,13 +229,28 @@ export function toUserRow(raw: Record<string, unknown>): UserRow {
     id: String(raw.id),
     email: String(raw.email),
     full_name: String(raw.full_name),
-    password_hash: String(raw.password_hash),
+    password_hash:
+      raw.password_hash === null || raw.password_hash === undefined
+        ? null
+        : String(raw.password_hash),
     role: raw.role === 'admin' ? 'admin' : 'user',
     status_page_slug: String(raw.status_page_slug),
     status_page_title: String(raw.status_page_title),
     webhook_secret: String(raw.webhook_secret),
     monitor_quota: toNumber(raw.monitor_quota),
     created_at: toNumber(raw.created_at),
+  };
+}
+
+export function toUserIdentityRow(raw: Record<string, unknown>): UserIdentityRow {
+  return {
+    id: String(raw.id),
+    user_id: String(raw.user_id),
+    provider: String(raw.provider),
+    provider_subject: String(raw.provider_subject),
+    provider_email: String(raw.provider_email),
+    created_at: toNumber(raw.created_at),
+    updated_at: toNumber(raw.updated_at),
   };
 }
 
