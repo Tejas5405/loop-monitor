@@ -1,0 +1,6 @@
+{
+  "name": "Pulse – Uptime & Deployment Monitoring Platform",
+  "description": "Cloud-native uptime monitoring, automated incident detection, SSRF-safe HTTP probing, deployment tracking, and public status pages.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

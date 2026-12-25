@@ -1,0 +1,16 @@
+node_modules
+dist
+build
+data
+*.sqlite*
+.env
+.env.*
+!.env.example
+.git
+.github
+.playwright-cli
+.aistudio
+infrastructure
+monitoring
+docs
+*.md
