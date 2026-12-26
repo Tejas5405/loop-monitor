@@ -160,7 +160,7 @@ jobs:
         run: docker compose config --quiet
 
       - name: Run Trivy filesystem scan
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # 0.29.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           scan-type: fs
           scanners: vuln,misconfig,secret
@@ -171,7 +171,7 @@ jobs:
           severity: CRITICAL,HIGH
 
       - name: Run Trivy image scan (backend)
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # 0.29.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: "loop-monitor-backend:${{ github.sha }}"
           format: table
@@ -180,7 +180,7 @@ jobs:
           severity: CRITICAL,HIGH
 
       - name: Run Trivy image scan (frontend)
-        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2 # 0.29.0
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
         with:
           image-ref: "loop-monitor-frontend:${{ github.sha }}"
           format: table
