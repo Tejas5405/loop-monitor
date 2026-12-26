@@ -188,6 +188,9 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL
 
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+
       - name: Terraform format check
         working-directory: infrastructure/terraform
         run: terraform fmt -check -recursive
