@@ -35,8 +35,9 @@ dev = [
     "mypy==1.13.0",
 ]
 
-[tool.setuptools]
-packages = ["app"]
+[tool.setuptools.packages.find]
+include = ["app*"]
+where = ["."]
 
 [tool.ruff]
 line-length = 120
