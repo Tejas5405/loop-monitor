@@ -28,12 +28,12 @@ jobs:
       postgres:
         image: postgres:16-alpine
         env:
-          POSTGRES_USER: ${{ env.POSTGRES_USER }}
-          POSTGRES_PASSWORD: ${{ env.POSTGRES_PASSWORD }}
-          POSTGRES_DB: ${{ env.POSTGRES_DB }}
+          POSTGRES_USER: loop_ci
+          POSTGRES_PASSWORD: loop_ci_ephemeral_password
+          POSTGRES_DB: loop_monitor_test
         ports: ["5432:5432"]
         options: >-
-          --health-cmd="pg_isready -U ${{ env.POSTGRES_USER }} -d ${{ env.POSTGRES_DB }}"
+          --health-cmd="pg_isready -U loop_ci -d loop_monitor_test"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=5
