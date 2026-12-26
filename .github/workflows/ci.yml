@@ -16,7 +16,7 @@ env:
   POSTGRES_USER: loop_ci
   POSTGRES_PASSWORD: loop_ci_ephemeral_password
   POSTGRES_DB: loop_monitor_test
-  DATABASE_TEST_URL: postgresql+psycopg2://${{ env.POSTGRES_USER }}:${{ env.POSTGRES_PASSWORD }}@127.0.0.1:5432/${{ env.POSTGRES_DB }}
+  DATABASE_TEST_URL: postgresql+psycopg2://loop_ci:loop_ci_ephemeral_password@127.0.0.1:5432/loop_monitor_test
   SECRET_KEY: ci-test-secret-key-minimum-thirty-two-chars-long
   ENVIRONMENT: test
 
