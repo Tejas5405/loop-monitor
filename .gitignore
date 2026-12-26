@@ -40,3 +40,39 @@ public/assets/aistudio/
 firebase-applet-config.json
 *.tmp
 *.zip
+
+# FastAPI source additions
+# Dependencies
+.pnp
+.pnp.js
+# Build
+dist-ssr/
+*.local
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+# OS
+Thumbs.db
+# Environment
+.env.local
+.env.*.local
+# Python
+__pycache__/
+*.py[c]
+*.pyo
+.venv/
+venv/
+.pytest_cache/
+.coverage
+htmlcov/
+.mypy_cache/
+*.egg-info/
+.eggs/
+# Terraform
+*.tfstate.backup
+.terraform.lock.hcl
+# Docker
+.docker/
+# Logs

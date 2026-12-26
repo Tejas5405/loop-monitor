@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import { Check, Eye, EyeOff, Info, Moon, Sun } from 'lucide-react';
 import { apiFetch } from '../api';
 import { AuthBrandPanel } from '../components/auth/AuthBrandPanel';
-import { GoogleSignInButton } from '../components/auth/GoogleSignInButton';
 import { Button, Input, LoopLogo, cn, useToast } from '../components/ui';
 import { classifyApiError, validateAuthFields } from '../utils/ux';
 import type { User } from '../types';
@@ -30,14 +29,13 @@ export function AuthPage({
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
-  const [googleSubmitting, setGoogleSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [infoNotice, setInfoNotice] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const { toast } = useToast();
 
   const isRegister = mode === 'register';
-  const busy = submitting || googleSubmitting;
+  const busy = submitting;
 
   // Clear transient errors and confirmPassword when switching between login and register
   useEffect(() => {
@@ -118,33 +116,6 @@ export function AuthPage({
     }
   }
 
-  async function handleGoogleCredential(credential: string) {
-    if (busy) return;
-    setError(null);
-    setGoogleSubmitting(true);
-    try {
-      const res = await apiFetch<{ token: string; user: User }>('/api/auth/google', {
-        method: 'POST',
-        headers: { 'X-Requested-With': 'Loop' },
-        body: JSON.stringify({ credential }),
-      });
-      onSuccess(res.token, res.user, { provider: 'google' });
-    } catch (err) {
-      const classified = classifyApiError(err, {
-        fallbackMessage: 'Unable to complete Google sign-in right now. Please try again.',
-      });
-      setError(classified.message);
-      toast({
-        title: 'Google sign-in failed',
-        description: classified.message,
-        variant: 'error',
-        dedupeKey: 'google-auth-error',
-      });
-    } finally {
-      setGoogleSubmitting(false);
-    }
-  }
-
   return (
     <div className="min-h-screen grid grid-cols-1 lg:grid-cols-[minmax(420px,46%)_1fr] bg-[var(--surface-canvas)] text-[var(--text-primary)]">
       <AuthBrandPanel onNavigate={onNavigate} />
@@ -212,48 +183,6 @@ export function AuthPage({
                   <span>{infoNotice}</span>
                 </div>
               ) : null}
-
-              {/* Google Sign-In option (uses official GIS widget when configured) */}
-              <div className={isRegister ? 'mt-4' : 'mt-6'}>
-                <GoogleSignInButton
-                  mode={mode}
-                  theme={theme}
-                  disabled={busy}
-                  showFallbackButton
-                  onCredential={(credential) => void handleGoogleCredential(credential)}
-                  onUnavailable={(msg) => {
-                    setError(null);
-                    setInfoNotice(msg);
-                  }}
-                  onError={(msg) => {
-                    setInfoNotice(null);
-                    setError(msg);
-                    toast({
-                      title: 'Google sign-in unavailable',
-                      description: msg,
-                      variant: 'error',
-                      dedupeKey: 'google-auth-error',
-                    });
-                  }}
-                />
-                {googleSubmitting ? (
-                  <p className="mt-2 text-center text-xs text-[var(--text-muted)]" aria-live="polite">
-                    Verifying your Google sign-in…
-                  </p>
-                ) : null}
-              </div>
-
-              <div
-                className={cn('relative flex items-center', isRegister ? 'my-4' : 'my-6')}
-                role="separator"
-                aria-label="or"
-              >
-                <div className="flex-1 border-t border-[var(--border-default)]" />
-                <span className="px-3 text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                  or
-                </span>
-                <div className="flex-1 border-t border-[var(--border-default)]" />
-              </div>
 
               <form onSubmit={handleSubmit} className={isRegister ? 'space-y-3' : 'space-y-4'} noValidate>
                 {isRegister ? (
@@ -473,7 +402,7 @@ export function AuthPage({
                   variant="primary"
                   size="lg"
                   loading={submitting}
-                  disabled={googleSubmitting}
+                  disabled={submitting}
                   className="mt-2 w-full"
                 >
                   {isRegister

@@ -1,0 +1,81 @@
+"""Main FastAPI application."""
+
+import asyncio
+from contextlib import asynccontextmanager, suppress
+
+from fastapi import FastAPI, Response
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.trustedhost import TrustedHostMiddleware
+
+from app.api import (
+    account,
+    analytics,
+    auth,
+    checks,
+    dashboard,
+    deployments,
+    incidents,
+    monitors,
+    notifications,
+    status,
+    webhooks,
+)
+from app.core.config import settings
+from app.core.metrics import CONTENT_TYPE, metrics_page
+from app.core.rate_limit import RateLimitMiddleware, rate_limit_cleanup_loop
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Schema changes are applied by Alembic (see docker-compose migrate service
+    # or `alembic upgrade head`), never by application startup.
+    cleanup_task = asyncio.create_task(rate_limit_cleanup_loop())
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+        with suppress(asyncio.CancelledError):
+            await cleanup_task
+
+
+app = FastAPI(
+    title="Pulse — Uptime & Deployment Monitoring Platform",
+    version=settings.app_version,
+    lifespan=lifespan,
+)
+
+# Rate limiting is applied inside CORS so 429 responses still carry CORS headers.
+app.add_middleware(RateLimitMiddleware)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.cors_origin_list,
+    allow_credentials="*" not in settings.cors_origin_list,
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["*"],
+)
+
+if settings.trusted_host_list:
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=settings.trusted_host_list)
+
+app.include_router(auth.router, prefix="/api/v1/auth")
+app.include_router(account.router, prefix="/api/v1")
+app.include_router(monitors.router, prefix="/api/v1")
+app.include_router(status.router, prefix="/api/v1")
+app.include_router(notifications.router, prefix="/api/v1")
+app.include_router(checks.router, prefix="/api/v1")
+app.include_router(dashboard.router, prefix="/api/v1")
+app.include_router(incidents.router, prefix="/api/v1")
+app.include_router(analytics.router, prefix="/api/v1")
+app.include_router(deployments.router, prefix="/api/v1")
+app.include_router(webhooks.router, prefix="/api/v1")
+
+
+@app.get("/health")
+def health():
+    return {"status": "ok", "service": "pulse-backend"}
+
+
+@app.get("/metrics")
+def metrics():
+    return Response(content=metrics_page(), media_type=CONTENT_TYPE)

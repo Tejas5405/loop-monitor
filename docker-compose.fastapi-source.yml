@@ -1,0 +1,190 @@
+# Pulse — Uptime & Deployment Monitoring Platform
+# Local development deployment.
+#
+#   docker compose up --build
+#
+# Optional observability profile:
+#   docker compose --profile observability up --build
+
+services:
+  db:
+    image: postgres:16-alpine
+    container_name: pulse-db
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pulse}
+      POSTGRES_DB: ${POSTGRES_DB:-pulse}
+    volumes:
+      - pulse_db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pulse} -d ${POSTGRES_DB:-pulse}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - pulse-network
+    restart: unless-stopped
+
+  backend:
+    image: pulse-backend:local
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: pulse-backend
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-pulse}:${POSTGRES_PASSWORD:-pulse}@db:5432/${POSTGRES_DB:-pulse}
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-change-me}
+      ENVIRONMENT: development
+      DEBUG: "true"
+      MONITORING_INTERVAL_SECONDS: "60"
+      MONITORING_CONCURRENCY: "5"
+      MONITORING_TIMEOUT_SECONDS: "10"
+      MAX_MONITORS_PER_USER: "20"
+      ALLOWED_PORTS: "80,443"
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-noreply@pulse.local}
+      DEPLOYMENT_WEBHOOK_SECRET: ${DEPLOYMENT_WEBHOOK_SECRET:-}
+      OTEL_SERVICE_NAME: pulse-backend
+      OTEL_ENDPOINT: http://tempo:4318
+    ports:
+      - "8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - pulse-network
+    restart: unless-stopped
+
+  migrate:
+    image: pulse-backend:local
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: pulse-migrate
+    entrypoint: ["alembic", "upgrade", "head"]
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-pulse}:${POSTGRES_PASSWORD:-pulse}@db:5432/${POSTGRES_DB:-pulse}
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-change-me}
+      ENVIRONMENT: development
+    networks:
+      - pulse-network
+    restart: "no"
+
+  worker:
+    image: pulse-backend:local
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+      target: runtime
+    container_name: pulse-worker
+    entrypoint: []
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-pulse}:${POSTGRES_PASSWORD:-pulse}@db:5432/${POSTGRES_DB:-pulse}
+      SECRET_KEY: ${SECRET_KEY:-dev-secret-change-me}
+      ENVIRONMENT: development
+      DEBUG: "true"
+      MONITORING_INTERVAL_SECONDS: "60"
+      MONITORING_CONCURRENCY: "5"
+      MONITORING_TIMEOUT_SECONDS: "10"
+      MAX_MONITORS_PER_USER: "20"
+      ALLOWED_PORTS: "80,443"
+      WORKER_METRICS_PORT: "9101"
+      WORKER_HEARTBEAT_SECONDS: "15"
+      OTEL_SERVICE_NAME: pulse-worker
+      OTEL_ENDPOINT: http://tempo:4318
+    command: ["python", "app/workers/monitor_worker.py"]
+    networks:
+      - pulse-network
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+      args:
+        VITE_API_URL: ${VITE_API_URL:-/api/v1}
+    container_name: pulse-frontend
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      - "5173:80"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:80/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    networks:
+      - pulse-network
+    restart: unless-stopped
+
+  # Optional observability stack (opt-in via --profile observability)
+  prometheus:
+    image: prom/prometheus:v2.53.3
+    container_name: pulse-prometheus
+    profiles:
+      - observability
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--web.console.libraries=/etc/prometheus/console_libraries"
+      - "--web.console.templates=/etc/prometheus/consoles"
+      - "--web.listen-address=0.0.0.0:9090"
+    volumes:
+      - ./monitoring/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - pulse_prometheus_data:/prometheus
+    ports:
+      - "9090:9090"
+    networks:
+      - pulse-network
+    restart: unless-stopped
+
+  grafana:
+    image: grafana/grafana-oss:11.2.0
+    container_name: pulse-grafana
+    profiles:
+      - observability
+    environment:
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+    volumes:
+      - pulse_grafana_data:/var/lib/grafana
+      - ./monitoring/grafana:/etc/grafana/provisioning:ro
+    ports:
+      - "3000:3000"
+    depends_on:
+      - prometheus
+    networks:
+      - pulse-network
+    restart: unless-stopped
+
+volumes:
+  pulse_db_data:
+  pulse_prometheus_data:
+  pulse_grafana_data:
+
+networks:
+  pulse-network:
+    driver: bridge
