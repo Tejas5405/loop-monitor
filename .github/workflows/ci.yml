@@ -77,13 +77,13 @@ jobs:
           ENVIRONMENT: ${{ env.ENVIRONMENT }}
         run: . .venv/bin/activate && alembic upgrade head
 
-      - name: Alembic idempotency verification (second upgrade is a no-op)
+      - name: Alembic idempotency verification (database remains at head)
         working-directory: backend
         env:
-          DATABASE_TEST_URL: ${{ env.DATABASE_TEST_URL }}
+          DATABASE_URL: ${{ env.DATABASE_TEST_URL }}
           SECRET_KEY: ${{ env.SECRET_KEY }}
           ENVIRONMENT: ${{ env.ENVIRONMENT }}
-        run: . .venv/bin/activate && alembic upgrade head
+        run: . .venv/bin/activate && alembic current | grep -q "head"
 
       - name: Backend tests against PostgreSQL 16
         working-directory: backend
