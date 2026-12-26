@@ -71,6 +71,7 @@ jobs:
       - name: Alembic upgrade head on fresh PostgreSQL 16 test database
         working-directory: backend
         env:
+          DATABASE_URL: ${{ env.DATABASE_TEST_URL }}
           DATABASE_TEST_URL: ${{ env.DATABASE_TEST_URL }}
           SECRET_KEY: ${{ env.SECRET_KEY }}
           ENVIRONMENT: ${{ env.ENVIRONMENT }}
