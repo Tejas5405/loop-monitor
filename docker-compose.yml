@@ -1,3 +1,18 @@
+# Loop — Canonical FastAPI deployment (local development).
+#
+#   docker compose up --build -d
+#
+# Canonical runtime:
+#   PostgreSQL 16  -> dedicated Alembic migration service  -> FastAPI API (8000)
+#                                                              -> Python monitoring worker
+#                                                              -> React frontend via Nginx (8080)
+#
+# The legacy Node/Express implementation (Dockerfile, server.ts, server/) is
+# preserved as reference material only and is NOT used by this Compose graph.
+#
+# Optional observability profile:
+#   docker compose --profile observability up --build
+
 services:
   postgres:
     image: postgres:16-alpine
@@ -20,18 +35,19 @@ services:
     networks:
       - loop_net
 
+  # Dedicated migration service: applies Alembic migrations once and exits.
+  # Neither the API nor the worker runs migrations or create_all() at startup.
   migrate:
     build:
-      context: .
+      context: ./backend
       dockerfile: Dockerfile
     container_name: loop-migrate
     restart: "no"
-    command: ["./node_modules/.bin/tsx", "server/migrate.ts"]
+    entrypoint: ["alembic", "upgrade", "head"]
     environment:
-      NODE_ENV: production
-      DATABASE_URL: postgresql://${POSTGRES_USER:-loop}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-loop_monitor}
-      PG_SSL: ${PG_SSL:-false}
-      PG_SSL_REJECT_UNAUTHORIZED: ${PG_SSL_REJECT_UNAUTHORIZED:-true}
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-loop}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-loop_monitor}
+      SECRET_KEY: ${JWT_SECRET:?Set JWT_SECRET (>=32 chars) in .env (run npm run setup)}
+      ENVIRONMENT: production
     depends_on:
       postgres:
         condition: service_healthy
@@ -40,84 +56,77 @@ services:
 
   api:
     build:
-      context: .
+      context: ./backend
       dockerfile: Dockerfile
     container_name: loop-api
     restart: unless-stopped
-    # Internal-only in Compose; public traffic enters through the frontend Nginx proxy on :3000
+    # Internal-only in Compose; public traffic enters through the frontend Nginx proxy.
     expose:
-      - "3000"
+      - "8000"
     environment:
-      NODE_ENV: production
-      PORT: 3000
-      ENABLE_EMBEDDED_WORKER: "false"
-      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
-      DATABASE_URL: postgresql://${POSTGRES_USER:-loop}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-loop_monitor}
-      PG_POOL_MAX: ${PG_POOL_MAX:-10}
-      PG_SSL: ${PG_SSL:-false}
-      PG_SSL_REJECT_UNAUTHORIZED: ${PG_SSL_REJECT_UNAUTHORIZED:-true}
-      PG_STATEMENT_TIMEOUT_MS: ${PG_STATEMENT_TIMEOUT_MS:-15000}
-      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET (>=32 chars) in .env (run npm run setup)}
-      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
-      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
-      PULSE_DEFAULT_QUOTA_PER_USER: ${PULSE_DEFAULT_QUOTA_PER_USER:-25}
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-loop}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-loop_monitor}
+      SECRET_KEY: ${JWT_SECRET:?Set JWT_SECRET (>=32 chars) in .env (run npm run setup)}
+      ENVIRONMENT: production
+      DEBUG: "false"
+      MONITORING_INTERVAL_SECONDS: "60"
+      MONITORING_CONCURRENCY: "5"
+      MONITORING_TIMEOUT_SECONDS: "10"
+      MAX_MONITORS_PER_USER: "20"
+      ALLOWED_PORTS: "80,443"
+      CORS_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000}
+      TRUSTED_HOSTS: ${TRUSTED_HOSTS:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_SECURE: ${SMTP_SECURE:-false}
       SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_PASSWORD: ${SMTP_PASS:-}
       SMTP_FROM: ${SMTP_FROM:-Loop Alerts <alerts@loop-monitor.local>}
+      DEPLOYMENT_WEBHOOK_SECRET: ${DEPLOYMENT_WEBHOOK_SECRET:-}
+      OTEL_SERVICE_NAME: pulse-backend
+      OTEL_ENDPOINT: http://localhost:4318
     depends_on:
       postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
     healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:3000/api/health/ready || exit 1"]
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 30s
       timeout: 5s
       retries: 3
-      start_period: 15s
+      start_period: 10s
     networks:
       - loop_net
 
   worker:
     build:
-      context: .
+      context: ./backend
       dockerfile: Dockerfile
     container_name: loop-worker
     restart: unless-stopped
-    command: ["./node_modules/.bin/tsx", "server/worker-main.ts"]
-    # Internal-only metrics/health endpoint for Prometheus (never published to host)
+    command: ["python", "app/workers/monitor_worker.py"]
+    # Internal-only metrics endpoint for Prometheus (never published to host).
     expose:
-      - "9100"
+      - "9101"
     environment:
-      NODE_ENV: production
-      WORKER_METRICS_PORT: 9100
-      DATABASE_URL: postgresql://${POSTGRES_USER:-loop}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-loop_monitor}
-      PG_POOL_MAX: ${PG_POOL_MAX:-10}
-      PG_SSL: ${PG_SSL:-false}
-      PG_SSL_REJECT_UNAUTHORIZED: ${PG_SSL_REJECT_UNAUTHORIZED:-true}
-      PG_STATEMENT_TIMEOUT_MS: ${PG_STATEMENT_TIMEOUT_MS:-15000}
-      PULSE_WORKER_INTERVAL_MS: ${PULSE_WORKER_INTERVAL_MS:-10000}
-      PULSE_MAX_CONCURRENT_CHECKS: ${PULSE_MAX_CONCURRENT_CHECKS:-5}
-      SMTP_HOST: ${SMTP_HOST:-}
-      SMTP_PORT: ${SMTP_PORT:-587}
-      SMTP_SECURE: ${SMTP_SECURE:-false}
-      SMTP_USER: ${SMTP_USER:-}
-      SMTP_PASS: ${SMTP_PASS:-}
-      SMTP_FROM: ${SMTP_FROM:-Loop Alerts <alerts@loop-monitor.local>}
+      DATABASE_URL: postgresql+psycopg2://${POSTGRES_USER:-loop}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@postgres:5432/${POSTGRES_DB:-loop_monitor}
+      SECRET_KEY: ${JWT_SECRET:?Set JWT_SECRET (>=32 chars) in .env (run npm run setup)}
+      ENVIRONMENT: production
+      DEBUG: "false"
+      MONITORING_INTERVAL_SECONDS: "60"
+      MONITORING_CONCURRENCY: "5"
+      MONITORING_TIMEOUT_SECONDS: "10"
+      MAX_MONITORS_PER_USER: "20"
+      ALLOWED_PORTS: "80,443"
+      WORKER_METRICS_PORT: "9101"
+      WORKER_HEARTBEAT_SECONDS: "15"
+      OTEL_SERVICE_NAME: pulse-worker
+      OTEL_ENDPOINT: http://localhost:4318
     depends_on:
       postgres:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:9100/health || exit 1"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
     networks:
       - loop_net
 
@@ -137,9 +146,11 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+      start_period: 10s
     networks:
       - loop_net
 
+  # Optional observability stack (opt-in via --profile observability)
   prometheus:
     image: prom/prometheus:v2.55.1
     container_name: loop-prometheus
