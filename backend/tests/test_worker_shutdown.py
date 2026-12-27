@@ -1,4 +1,5 @@
 import asyncio
+import pytest
 from datetime import UTC, datetime
 import signal
 import threading

@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 import httpx
+import concurrent.futures
 
 from app.core.config import settings
 from app.core.ssrf import SSRFError, resolve_and_validate
@@ -71,8 +72,17 @@ class MonitorChecker:
                 error_message=f"Invalid timeout: {timeout}s",
             )
 
+        _dns_pool = concurrent.futures.ThreadPoolExecutor(max_workers=2)
         try:
-            target = resolve_and_validate(url)
+            target = _dns_pool.submit(resolve_and_validate, url).result(timeout=5)
+        except concurrent.futures.TimeoutError:
+            _dns_pool.shutdown(wait=False)
+            return CheckResult(
+                status_code=None,
+                latency_ms=None,
+                success=False,
+                error_message="check failed: timeout",
+            )
         except SSRFError as exc:
             return CheckResult(
                 status_code=None,
