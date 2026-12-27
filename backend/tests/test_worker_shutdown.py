@@ -152,3 +152,36 @@ def test_stale_worker_cannot_write_result():
     assert res is None
     with Session(engine) as s:
         assert s.exec(__import__("sqlmodel").select(CheckResult).where(CheckResult.monitor_id == mid)).first() is None
+
+
+def test_concurrent_claim_while_saving():
+    import uuid, time
+    from sqlmodel import delete
+    engine = _pg_engine()
+    if engine is None:
+        pytest.skip("postgres required")
+    from sqlmodel import Session, delete
+    from app.models.db import Monitor, User
+    with Session(engine) as s:
+        s.exec(delete(Monitor)); s.exec(delete(User)); s.commit()
+    from app.services import monitor as ms
+    with Session(engine) as s:
+        u = User(email=f"c-{uuid.uuid4()}@x.com", hashed_password="x", is_active=True)
+        s.add(u); s.commit(); s.refresh(u)
+        m = Monitor(user_id=u.id, name="m", url="https://example.com/", interval_seconds=60, timeout_seconds=5)
+        m.next_check_at = datetime.now(UTC)
+        s.add(m); s.commit(); s.refresh(m)
+        mid = m.id
+    now = datetime.now(UTC)
+    with Session(engine) as sA:
+        claimed = ms.claim_due_monitors(sA, limit=1, now=now, lease_seconds=30, worker_id="wA", commit=True)
+        assert claimed
+        # hold lock by saving
+        mon = sA.get(Monitor, mid)
+        res = ms.update_monitor_after_check(sA, mon, lease_owner="wA", status_code=200, latency_ms=1.0, success=True, error_message=None, response_size_bytes=10, now=now)
+        assert res is not None
+    # B tries to claim after A released
+    with Session(engine) as sB:
+        claimed_b = ms.claim_due_monitors(sB, limit=1, now=datetime.now(UTC), lease_seconds=30, worker_id="wB", commit=True)
+    # monitor not due again immediately (next_check_at pushed), so B gets nothing
+    assert claimed_b == []
