@@ -8,12 +8,8 @@ resource "aws_lb" "main" {
 
   drop_invalid_header_fields = true
 
-  # ALB access logging must not be created before the S3 bucket policy
-  # granting the ELB log-delivery service principal exists.
   depends_on = [aws_s3_bucket_policy.alb_access_logs]
 
-  # Access logging requires a dedicated S3 bucket with the appropriate
-  # bucket policy for ELB log delivery. Configure via var.alb_access_log_bucket.
   access_logs {
     bucket  = var.alb_access_log_bucket
     prefix  = "alb"
@@ -23,13 +19,13 @@ resource "aws_lb" "main" {
 
 resource "aws_lb_target_group" "api" {
   name        = "${var.project_name}-${var.environment}-api-tg"
-  port        = 3000
+  port        = 8000
   protocol    = "HTTP"
   vpc_id      = aws_vpc.main.id
   target_type = "ip"
 
   health_check {
-    path                = "/api/health/ready"
+    path                = "/ready"
     protocol            = "HTTP"
     matcher             = "200"
     interval            = 30
@@ -89,16 +85,20 @@ resource "aws_ecs_task_definition" "migrate" {
       name      = "migrate"
       image     = "${aws_ecr_repository.loop.repository_url}:${var.container_image_tag}"
       essential = true
-      command   = ["./node_modules/.bin/tsx", "server/migrate.ts"]
+      command   = ["alembic", "upgrade", "head"]
       environment = [
-        { name = "NODE_ENV", value = "production" },
-        { name = "PG_SSL", value = "true" },
-        { name = "PG_SSL_REJECT_UNAUTHORIZED", value = "true" }
+        { name = "ENVIRONMENT", value = "production" },
+        { name = "DEBUG", value = "false" },
+        { name = "CORS_ORIGINS", value = var.allowed_origins }
       ]
       secrets = [
         {
           name      = "DATABASE_URL"
           valueFrom = "${aws_secretsmanager_secret.app_secrets.arn}:DATABASE_URL::"
+        },
+        {
+          name      = "SECRET_KEY"
+          valueFrom = "${aws_secretsmanager_secret.app_secrets.arn}:JWT_SECRET::"
         }
       ]
       logConfiguration = {
@@ -113,7 +113,7 @@ resource "aws_ecs_task_definition" "migrate" {
   ])
 }
 
-# Stateless Loop API Task Definition (embedded worker explicitly disabled)
+# Stateless FastAPI API Task Definition
 resource "aws_ecs_task_definition" "api" {
   family                   = "${var.project_name}-${var.environment}-api"
   network_mode             = "awsvpc"
@@ -128,17 +128,14 @@ resource "aws_ecs_task_definition" "api" {
       name      = "api"
       image     = "${aws_ecr_repository.loop.repository_url}:${var.container_image_tag}"
       essential = true
-      command   = ["./node_modules/.bin/tsx", "server.ts"]
       portMappings = [
-        { containerPort = 3000, protocol = "tcp" }
+        { containerPort = 8000, protocol = "tcp" }
       ]
       environment = [
-        { name = "NODE_ENV", value = "production" },
-        { name = "PORT", value = "3000" },
-        { name = "ENABLE_EMBEDDED_WORKER", value = "false" },
-        { name = "ALLOWED_ORIGINS", value = var.allowed_origins },
-        { name = "PG_SSL", value = "true" },
-        { name = "PG_SSL_REJECT_UNAUTHORIZED", value = "true" }
+        { name = "ENVIRONMENT", value = "production" },
+        { name = "DEBUG", value = "false" },
+        { name = "CORS_ORIGINS", value = var.allowed_origins },
+        { name = "TRUSTED_HOSTS", value = "${var.trusted_hosts},${aws_lb.main.dns_name}" }
       ]
       secrets = [
         {
@@ -146,7 +143,7 @@ resource "aws_ecs_task_definition" "api" {
           valueFrom = "${aws_secretsmanager_secret.app_secrets.arn}:DATABASE_URL::"
         },
         {
-          name      = "JWT_SECRET"
+          name      = "SECRET_KEY"
           valueFrom = "${aws_secretsmanager_secret.app_secrets.arn}:JWT_SECRET::"
         }
       ]
@@ -162,7 +159,7 @@ resource "aws_ecs_task_definition" "api" {
   ])
 }
 
-# Independent Loop Monitoring Worker Task Definition (zero public ingress)
+# Independent Python Monitoring Worker Task Definition
 resource "aws_ecs_task_definition" "worker" {
   family                   = "${var.project_name}-${var.environment}-worker"
   network_mode             = "awsvpc"
@@ -177,22 +174,40 @@ resource "aws_ecs_task_definition" "worker" {
       name      = "worker"
       image     = "${aws_ecr_repository.loop.repository_url}:${var.container_image_tag}"
       essential = true
-      command   = ["./node_modules/.bin/tsx", "server/worker-main.ts"]
+      command   = ["python", "app/workers/monitor_worker.py"]
       portMappings = [
-        { containerPort = 9100, protocol = "tcp" }
+        { containerPort = 9101, protocol = "tcp" }
       ]
       environment = [
-        { name = "NODE_ENV", value = "production" },
-        { name = "WORKER_METRICS_PORT", value = "9100" },
-        { name = "PG_SSL", value = "true" },
-        { name = "PG_SSL_REJECT_UNAUTHORIZED", value = "true" }
+        { name = "ENVIRONMENT", value = "production" },
+        { name = "DEBUG", value = "false" },
+        { name = "CORS_ORIGINS", value = var.allowed_origins },
+        { name = "TRUSTED_HOSTS", value = "${var.trusted_hosts},${aws_lb.main.dns_name}" },
+        { name = "WORKER_METRICS_PORT", value = "9101" },
+        { name = "WORKER_HEARTBEAT_SECONDS", value = "15" },
+        { name = "MONITORING_INTERVAL_SECONDS", value = "60" },
+        { name = "MONITORING_CONCURRENCY", value = "5" },
+        { name = "MONITORING_TIMEOUT_SECONDS", value = "10" },
+        { name = "MAX_MONITORS_PER_USER", value = "20" },
+        { name = "ALLOWED_PORTS", value = "80,443" }
       ]
       secrets = [
         {
           name      = "DATABASE_URL"
           valueFrom = "${aws_secretsmanager_secret.app_secrets.arn}:DATABASE_URL::"
+        },
+        {
+          name      = "SECRET_KEY"
+          valueFrom = "${aws_secretsmanager_secret.app_secrets.arn}:JWT_SECRET::"
         }
       ]
+      healthCheck = {
+        command     = ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9101/metrics', timeout=2)"]
+        interval    = 30
+        timeout     = 5
+        retries     = 3
+        startPeriod = 20
+      }
       logConfiguration = {
         logDriver = "awslogs"
         options = {
@@ -222,7 +237,7 @@ resource "aws_ecs_service" "api" {
   load_balancer {
     target_group_arn = aws_lb_target_group.api.arn
     container_name   = "api"
-    container_port   = 3000
+    container_port   = 8000
   }
 
   depends_on = [aws_lb_listener.http]
