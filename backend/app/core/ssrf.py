@@ -23,7 +23,7 @@ ALLOWED_PORTS = {int(p.strip()) for p in settings.allowed_ports.split(",") if p.
 
 # Cloud metadata endpoints that must never be reachable.
 CLOUD_METADATA_HOSTS = {
-    "169.254.169.254",  # AWS / Azure / GCP metadata
+    "169.254.169.254",  # AWS / Azure / GCP metadata  # NOSONAR
 }
 
 

@@ -52,18 +52,18 @@ jobs:
 
       - name: Sync backend dependencies
         working-directory: backend
-        run: uv sync --locked --extra dev
+        run: uv sync --locked --extra dev --no-build --no-install-project
 
       - name: Backend lint (ruff)
         working-directory: backend
-        run: uv run --locked ruff check app tests
+        run: uv run --locked --no-sync --no-build ruff check app tests
 
       - name: Backend tests against SQLite (default disposable test DB)
         working-directory: backend
         env:
           SECRET_KEY: ${{ env.SECRET_KEY }}
           ENVIRONMENT: ${{ env.ENVIRONMENT }}
-        run: uv run --locked python -m pytest tests/ -q
+        run: uv run --locked --no-sync --no-build python -m pytest tests/ -q
 
       - name: Alembic upgrade head on fresh PostgreSQL 16 test database
         working-directory: backend
@@ -72,7 +72,7 @@ jobs:
           DATABASE_TEST_URL: ${{ env.DATABASE_TEST_URL }}
           SECRET_KEY: ${{ env.SECRET_KEY }}
           ENVIRONMENT: ${{ env.ENVIRONMENT }}
-        run: uv run --locked alembic upgrade head
+        run: uv run --locked --no-sync --no-build alembic upgrade head
 
       - name: Alembic idempotency verification (database remains at head)
         working-directory: backend
@@ -80,7 +80,7 @@ jobs:
           DATABASE_URL: ${{ env.DATABASE_TEST_URL }}
           SECRET_KEY: ${{ env.SECRET_KEY }}
           ENVIRONMENT: ${{ env.ENVIRONMENT }}
-        run: uv run --locked alembic current | grep -q "head"
+        run: uv run --locked --no-sync --no-build alembic current | grep -q "head"
 
       - name: Backend tests against PostgreSQL 16
         working-directory: backend
@@ -88,7 +88,7 @@ jobs:
           DATABASE_TEST_URL: ${{ env.DATABASE_TEST_URL }}
           SECRET_KEY: ${{ env.SECRET_KEY }}
           ENVIRONMENT: ${{ env.ENVIRONMENT }}
-        run: uv run --locked python -m pytest tests/ -q
+        run: uv run --locked --no-sync --no-build python -m pytest tests/ -q
 
       - name: Python worker integration and lease tests
         working-directory: backend
@@ -96,7 +96,7 @@ jobs:
           DATABASE_TEST_URL: ${{ env.DATABASE_TEST_URL }}
           SECRET_KEY: ${{ env.SECRET_KEY }}
           ENVIRONMENT: ${{ env.ENVIRONMENT }}
-        run: uv run --locked python -m pytest tests/test_worker_integration.py tests/test_worker_leases.py tests/test_worker_heartbeat.py tests/test_worker_runtime.py -q
+        run: uv run --locked --no-sync --no-build python -m pytest tests/test_worker_integration.py tests/test_worker_leases.py tests/test_worker_heartbeat.py tests/test_worker_runtime.py -q
 
   frontend:
     name: Frontend (React, TypeScript, Vite)
@@ -205,11 +205,11 @@ jobs:
           trap 'rm -rf "$WORKDIR" "$GNUPGHOME"' EXIT
           cd "$WORKDIR"
 
-          curl -fsSLO "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_linux_amd64.zip"
-          curl -fsSLO "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_SHA256SUMS"
-          curl -fsSLO "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_SHA256SUMS.sig"
+          curl --fail --silent --show-error --location --proto "=https" --proto-redir "=https" --tlsv1.2 -o terraform_${TF_VERSION}_linux_amd64.zip "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_linux_amd64.zip"
+          curl --fail --silent --show-error --location --proto "=https" --proto-redir "=https" --tlsv1.2 -o terraform_${TF_VERSION}_SHA256SUMS "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_SHA256SUMS"
+          curl --fail --silent --show-error --location --proto "=https" --proto-redir "=https" --tlsv1.2 -o terraform_${TF_VERSION}_SHA256SUMS.sig "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_SHA256SUMS.sig"
 
-          curl -fsSL https://www.hashicorp.com/.well-known/pgp-key.txt -o hashicorp-pgp.asc
+          curl --fail --silent --show-error --location --proto "=https" --proto-redir "=https" --tlsv1.2 -o hashicorp-pgp.asc "https://www.hashicorp.com/.well-known/pgp-key.txt"
           gpg --batch --import hashicorp-pgp.asc
           KEY_FPR="C874011F0AB405110D02105534365D9472D7468F"
           ACTUAL_FPR="$(gpg --batch --with-colons --fingerprint 72D7468F | awk -F: '/^fpr/{print $10; exit}')"

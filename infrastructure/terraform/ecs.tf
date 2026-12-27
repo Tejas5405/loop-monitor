@@ -14,13 +14,10 @@ resource "aws_lb" "main" {
 
   # Access logging requires a dedicated S3 bucket with the appropriate
   # bucket policy for ELB log delivery. Configure via var.alb_access_log_bucket.
-  dynamic "access_logs" {
-    for_each = var.alb_access_log_bucket != "" ? [1] : []
-    content {
-      bucket  = var.alb_access_log_bucket
-      prefix  = "alb"
-      enabled = true
-    }
+  access_logs {
+    bucket  = var.alb_access_log_bucket
+    prefix  = "alb"
+    enabled = true
   }
 }
 
