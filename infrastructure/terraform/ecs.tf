@@ -335,7 +335,16 @@ resource "aws_ecs_service" "api" {
     container_port   = 8000
   }
 
-  depends_on = [aws_lb_listener.http]
+  # The API target group is attached to the ALB through a listener rule
+  # (/api/v1/* -> API). The service must wait for the listener and the
+  # applicable listener rule (HTTP when TLS is disabled, HTTPS when ACM is set)
+  # before tasks are placed, otherwise the target group is not yet wired to a
+  # listener and registration fails.
+  depends_on = [
+    aws_lb_listener.http,
+    aws_lb_listener_rule.api_http,
+    aws_lb_listener_rule.api_https,
+  ]
 }
 
 resource "aws_ecs_service" "worker" {
@@ -373,5 +382,11 @@ resource "aws_ecs_service" "frontend" {
     container_port   = 8080
   }
 
-  depends_on = [aws_lb_listener.http]
+  # The frontend target group is the ALB default action on the HTTP listener
+  # (TLS disabled) or the HTTPS listener (TLS enabled). The service must wait
+  # for the listener that carries its target group before tasks are placed.
+  depends_on = [
+    aws_lb_listener.http,
+    aws_lb_listener.https,
+  ]
 }
