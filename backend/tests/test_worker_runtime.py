@@ -48,9 +48,7 @@ def _seed_monitors(engine, count: int) -> tuple[int, list[int]]:
         return user.id, monitor_ids
 
 
-def test_worker_notifies_owner_uses_monitor_settings_and_suppresses_duplicates(
-    tmp_path, monkeypatch
-):
+def test_worker_notifies_owner_uses_monitor_settings_and_suppresses_duplicates(tmp_path, monkeypatch):
     engine = _make_engine(tmp_path)
     monkeypatch.setattr(monitor_worker, "engine", engine)
     monkeypatch.setattr(settings, "smtp_host", "")
@@ -134,23 +132,33 @@ def test_worker_processes_bounded_concurrency(tmp_path, monkeypatch):
     state = {"active": 0, "max_active": 0, "completed": 0}
 
     async def fake_process(monitor_id: int) -> None:
+        worker._active_jobs += 1
         state["active"] += 1
         state["max_active"] = max(state["max_active"], state["active"])
-        with Session(engine) as session:
-            monitor = session.get(Monitor, monitor_id)
-            assert monitor is not None
-            monitor.lease_expires_at = None
-            monitor.claimed_by = None
-            monitor.next_check_at = datetime.now(UTC) + timedelta(hours=1)
-            session.commit()
-        await asyncio.sleep(0.01)
-        state["active"] -= 1
-        state["completed"] += 1
+        try:
+            with Session(engine) as session:
+                monitor = session.get(Monitor, monitor_id)
+                assert monitor is not None
+                monitor.lease_expires_at = None
+                monitor.claimed_by = None
+                monitor.next_check_at = datetime.now(UTC) + timedelta(hours=1)
+                session.commit()
+            await asyncio.sleep(0.01)
+        finally:
+            worker._active_jobs -= 1
+            state["active"] -= 1
+            state["completed"] += 1
 
     worker._process_monitor = fake_process
 
     async def run() -> None:
-        await worker._tick(asyncio.Event())
+        await worker._tick()
+        # _tick fires check tasks and returns; wait for them to complete so
+        # the concurrency observations are stable before asserting.
+        for _ in range(200):
+            if state["completed"] == len(monitor_ids):
+                return
+            await asyncio.sleep(0.05)
 
     asyncio.run(run())
 
