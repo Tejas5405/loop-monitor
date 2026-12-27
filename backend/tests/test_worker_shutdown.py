@@ -1,9 +1,6 @@
 import asyncio
 import signal
 import threading
-from datetime import UTC, datetime, timedelta
-
-import pytest
 
 from app.workers import monitor_worker as mw
 from app.workers.monitor_worker import MonitorWorker
@@ -43,7 +40,6 @@ def test_drain_waits_for_inflight(monkeypatch):
         await asyncio.sleep(0.2)
         finished.set()
 
-    t = asyncio.ensure_future(slow()) if False else None
     import asyncio as _a
     loop = _a.new_event_loop()
     task = loop.create_task(slow())
