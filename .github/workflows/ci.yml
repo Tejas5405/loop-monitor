@@ -124,7 +124,7 @@ jobs:
         run: npm run build
 
   containers:
-    name: Docker images, Compose, Terraform & Trivy
+    name: Docker images, Compose & Trivy
     runs-on: ubuntu-latest
     needs: [backend, frontend]
     steps:
@@ -185,6 +185,13 @@ jobs:
           ignore-unfixed: true
           severity: CRITICAL
 
+  terraform:
+    name: Terraform (format, provider integrity and validate)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
       - name: Install Terraform 1.17.3 with signature + checksum verification
         run: |
           set -euo pipefail
@@ -198,12 +205,10 @@ jobs:
           trap 'rm -rf "$WORKDIR" "$GNUPGHOME"' EXIT
           cd "$WORKDIR"
 
-          # 1. Download the official signed release artifacts for linux/amd64.
           curl -fsSLO "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_linux_amd64.zip"
           curl -fsSLO "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_SHA256SUMS"
           curl -fsSLO "https://releases.hashicorp.com/terraform/${TF_VERSION}/terraform_${TF_VERSION}_SHA256SUMS.sig"
 
-          # 2. Obtain HashiCorp's current official signing public key and pin its fingerprint.
           curl -fsSL https://www.hashicorp.com/.well-known/pgp-key.txt -o hashicorp-pgp.asc
           gpg --batch --import hashicorp-pgp.asc
           KEY_FPR="C874011F0AB405110D02105534365D9472D7468F"
@@ -213,7 +218,6 @@ jobs:
             exit 1
           fi
 
-          # 3. Verify the SHA256SUMS signature with the pinned key, using machine-readable status.
           gpg --batch --status-fd 3 --verify terraform_${TF_VERSION}_SHA256SUMS.sig terraform_${TF_VERSION}_SHA256SUMS 3> "$WORKDIR/gpg-status.txt"
           grep -q '^\[GNUPG:\] GOODSIG ' "$WORKDIR/gpg-status.txt"
           VALIDSIG_PRIMARY_FPR="$(awk -F' ' '/^\[GNUPG:\] VALIDSIG /{print $NF; exit}' "$WORKDIR/gpg-status.txt")"
@@ -222,7 +226,6 @@ jobs:
             exit 1
           fi
 
-          # 4. Verify the downloaded archive against the signed checksum and the pinned value.
           SIGNED_LINE="$(grep -E "^[0-9a-f]{64}  terraform_${TF_VERSION}_linux_amd64.zip$" terraform_${TF_VERSION}_SHA256SUMS || true)"
           if [ -z "$SIGNED_LINE" ]; then
             echo "Signed checksum entry not found for terraform_${TF_VERSION}_linux_amd64.zip" >&2
@@ -234,7 +237,6 @@ jobs:
             exit 1
           fi
 
-          # 5. Extract and install only the verified archive.
           unzip -o terraform_${TF_VERSION}_linux_amd64.zip terraform -d "$WORKDIR"
           mkdir -p "$INSTALL_DIR"
           install -m 0755 "$WORKDIR/terraform" "$INSTALL_DIR/terraform"
@@ -243,18 +245,48 @@ jobs:
           fi
           export PATH="$INSTALL_DIR:$PATH"
 
-          # 6. Confirm the installed version.
           terraform version
-          test "$(terraform version -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["terraform_version"])')" = "${TF_VERSION}"
+          test "$(terraform version -json | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"terraform_version\"])')" = "${TF_VERSION}"
 
       - name: Terraform format check
         working-directory: infrastructure/terraform
         run: terraform fmt -check -recursive
 
-      - name: Terraform init (no backend, read-only lockfile)
+      - name: Terraform init and validate (clean data dir, read-only lockfile)
         working-directory: infrastructure/terraform
-        run: terraform init -backend=false -lockfile=readonly
+        run: |
+          set -euo pipefail
 
-      - name: Terraform validate
-        working-directory: infrastructure/terraform
-        run: terraform validate
+          echo "Runner: $(uname -s) $(uname -m)"
+          terraform version
+
+          grep -q 'version = "5.100.0"' .terraform.lock.hcl
+          grep -q 'h1:edXOJWE4ORX8Fm+dpVpICzMZJat4AX0VRCAy/xkcOc0=' .terraform.lock.hcl
+
+          TF_DATA_DIR="$(mktemp -d)"
+          TF_CLI_CONFIG_FILE="$(mktemp)"
+          INIT_LOG="$(mktemp)"
+          trap 'rm -rf "$TF_DATA_DIR" "$TF_CLI_CONFIG_FILE" "$INIT_LOG"' EXIT
+
+          : > "$TF_CLI_CONFIG_FILE"
+          export TF_DATA_DIR
+          export TF_CLI_CONFIG_FILE
+          unset TF_PLUGIN_CACHE_DIR || true
+
+          LOCK_BEFORE="$(sha256sum .terraform.lock.hcl | cut -d' ' -f1)"
+
+          terraform init -backend=false -input=false -lockfile=readonly 2>&1 | tee "$INIT_LOG"
+
+          if grep -q "Provider lock file not updated" "$INIT_LOG"; then
+            echo "Terraform provider lock file was not updated" >&2
+            exit 1
+          fi
+          if grep -q "does not match any of the checksums recorded in the dependency lock file" "$INIT_LOG"; then
+            echo "Terraform provider checksum mismatch" >&2
+            exit 1
+          fi
+
+          terraform validate
+
+          LOCK_AFTER="$(sha256sum .terraform.lock.hcl | cut -d' ' -f1)"
+          test "$LOCK_BEFORE" = "$LOCK_AFTER"
