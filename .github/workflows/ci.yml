@@ -182,7 +182,7 @@ jobs:
           image-ref: "loop-monitor-frontend:${{ github.sha }}"
           format: table
           exit-code: "1"
-          ignore-unfixed: true
+          ignore-unfixed: false
           severity: CRITICAL
 
   terraform:
