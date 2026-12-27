@@ -89,16 +89,21 @@ variable "allowed_origins" {
   description = "Comma-separated explicit HTTPS browser origins allowed by CORS on the Loop API"
   type        = string
   default     = ""
+
+  validation {
+    condition     = length(trimspace(var.allowed_origins)) > 0
+    error_message = "Every ECS environment requires explicit nonempty CORS origins."
+  }
 }
 
 variable "alb_access_log_bucket" {
-  description = "S3 bucket for ALB access logs. Empty disables access logging."
+  description = "S3 bucket for ALB access logs. ALB access logging is mandatory in every environment."
   type        = string
   default     = ""
 
   validation {
-    condition     = var.environment != "prod" || var.alb_access_log_bucket != ""
-    error_message = "Production deployments require an ALB access log S3 bucket. Set alb_access_log_bucket to enable ALB access logging."
+    condition     = length(trimspace(var.alb_access_log_bucket)) > 0
+    error_message = "Every environment requires a nonempty ALB access log bucket name."
   }
 }
 
@@ -112,4 +117,10 @@ variable "github_oidc_provider_arn" {
   description = "Optional existing IAM OIDC provider ARN for token.actions.githubusercontent.com"
   type        = string
   default     = ""
+}
+
+variable "trusted_hosts" {
+  description = "Comma-separated trusted hostnames for the FastAPI backend"
+  type        = string
+  default     = "localhost,127.0.0.1"
 }
