@@ -82,10 +82,20 @@ class MonitorChecker:
             )
 
         original = urlparse(url)
+        # Normalize hostname for IDNA.
+        original_hostname = original.hostname
+        if original_hostname:
+            try:
+                original_hostname = original_hostname.encode("idna").decode("ascii")
+            except (UnicodeError, UnicodeDecodeError):
+                original_hostname = original.hostname
+
         headers = {"User-Agent": "Pulse-Monitor/0.1 (+https://pulse.local)"}
-        if original.hostname != target.hostname:
-            # Connecting to the pinned IP; keep the original virtual host.
-            headers["Host"] = original.netloc
+        # Always preserve the original validated hostname in the Host header.
+        host_header = original_hostname or target.hostname
+        if original.port is not None:
+            host_header = f"{host_header}:{original.port}"
+        headers["Host"] = host_header
         extensions = {"sni_hostname": target.hostname} if target.scheme == "https" else None
 
         start = datetime.now(UTC)
@@ -95,20 +105,26 @@ class MonitorChecker:
                 follow_redirects=False,
                 headers=headers,
             ) as client:
-                response = client.request(method, target.url, extensions=extensions)
-            latency_ms = (datetime.now(UTC) - start).total_seconds() * 1000
-            success = response.status_code == expected_status_code
-            error_message = None
-            if not success:
-                error_message = f"HTTP {response.status_code} returned, expected {expected_status_code}"
-            return CheckResult(
-                status_code=response.status_code,
-                latency_ms=round(latency_ms, 2),
-                success=success,
-                error_message=error_message,
-                response_size_bytes=len(response.content),
-                resolved_ips=list(target.ips),
-            )
+                with client.stream(method, target.url, extensions=extensions) as response:
+                    response_size_bytes = 0
+                    max_bytes = settings.max_response_body_bytes
+                    for chunk in response.iter_bytes(chunk_size=8192):
+                        response_size_bytes += len(chunk)
+                        if response_size_bytes >= max_bytes:
+                            break
+                    latency_ms = (datetime.now(UTC) - start).total_seconds() * 1000
+                    success = response.status_code == expected_status_code
+                    error_message = None
+                    if not success:
+                        error_message = f"HTTP {response.status_code} returned, expected {expected_status_code}"
+                    return CheckResult(
+                        status_code=response.status_code,
+                        latency_ms=round(latency_ms, 2),
+                        success=success,
+                        error_message=error_message,
+                        response_size_bytes=response_size_bytes,
+                        resolved_ips=list(target.ips),
+                    )
         except httpx.TimeoutException as exc:
             latency_ms = (datetime.now(UTC) - start).total_seconds() * 1000
             return CheckResult(

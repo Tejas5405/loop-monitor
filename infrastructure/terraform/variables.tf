@@ -73,12 +73,33 @@ variable "acm_certificate_arn" {
   description = "Optional ACM TLS certificate ARN to enable HTTPS (443) and redirect HTTP (80) on the ALB"
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.environment != "prod" || var.acm_certificate_arn != ""
+    error_message = "Production deployments require a valid ACM certificate ARN. Set acm_certificate_arn to enable HTTPS."
+  }
+
+  validation {
+    condition     = var.acm_certificate_arn == "" || can(regex("^arn:aws:acm:", var.acm_certificate_arn))
+    error_message = "acm_certificate_arn must be empty (dev) or a valid ACM ARN starting with arn:aws:acm:"
+  }
 }
 
 variable "allowed_origins" {
   description = "Comma-separated explicit HTTPS browser origins allowed by CORS on the Loop API"
   type        = string
   default     = ""
+}
+
+variable "alb_access_log_bucket" {
+  description = "S3 bucket for ALB access logs. Empty disables access logging."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.environment != "prod" || var.alb_access_log_bucket != ""
+    error_message = "Production deployments require an ALB access log S3 bucket. Set alb_access_log_bucket to enable ALB access logging."
+  }
 }
 
 variable "github_repo" {

@@ -4,17 +4,16 @@ FROM python:3.13-slim AS builder
 
 WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
-    PYTHONUNBUFFERED=1 \
-    PIP_NO_CACHE_DIR=1 \
-    PIP_DISABLE_PIP_VERSION_CHECK=1
+    PYTHONUNBUFFERED=1
 
 RUN apt-get update && apt-get install -y --no-install-recommends build-essential libpq-dev && \
     rm -rf /var/lib/apt/lists/*
 
-COPY pyproject.toml ./
-RUN python -m venv /venv && \
-    /venv/bin/pip install --upgrade pip && \
-    /venv/bin/pip install "."
+# Install uv
+COPY --from=ghcr.io/astral-sh/uv:latest /uv /usr/local/bin/uv
+
+COPY pyproject.toml uv.lock ./
+RUN uv sync --locked --no-dev --no-editable
 
 # Stage 2: runtime
 FROM python:3.13-slim AS runtime
@@ -23,9 +22,9 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONPATH=/app \
-    PATH="/venv/bin:$PATH"
+    PATH="/app/.venv/bin:$PATH"
 
-COPY --from=builder /venv /venv
+COPY --from=builder /app/.venv /app/.venv
 COPY app ./app
 COPY alembic.ini ./alembic.ini
 COPY migrations ./migrations

@@ -32,6 +32,12 @@ variable "vpc_id" {
 variable "subnet_ids" {
   type = list(string)
 }
+
+variable "access_log_bucket" {
+  type    = string
+  default = ""
+  description = "S3 bucket for ALB access logs. Empty disables access logging."
+}
 variable "security_group_ids" {
   type    = list(string)
   default = []
@@ -136,6 +142,17 @@ resource "aws_lb" "alb" {
   security_groups     = var.security_group_ids
   subnets             = var.subnet_ids
   enable_deletion_protection = false
+
+  # Access logging requires a dedicated S3 bucket with the appropriate
+  # bucket policy for ELB log delivery. Configure via var.access_log_bucket.
+  dynamic "access_logs" {
+    for_each = var.access_log_bucket != "" ? [1] : []
+    content {
+      bucket  = var.access_log_bucket
+      prefix  = "alb"
+      enabled = true
+    }
+  }
 
   tags = { Name = "pulse-${var.environment}-${var.name}-alb", Environment = var.environment }
 }

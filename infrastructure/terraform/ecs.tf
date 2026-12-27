@@ -7,6 +7,21 @@ resource "aws_lb" "main" {
   subnets            = aws_subnet.public[*].id
 
   drop_invalid_header_fields = true
+
+  # ALB access logging must not be created before the S3 bucket policy
+  # granting the ELB log-delivery service principal exists.
+  depends_on = [aws_s3_bucket_policy.alb_access_logs]
+
+  # Access logging requires a dedicated S3 bucket with the appropriate
+  # bucket policy for ELB log delivery. Configure via var.alb_access_log_bucket.
+  dynamic "access_logs" {
+    for_each = var.alb_access_log_bucket != "" ? [1] : []
+    content {
+      bucket  = var.alb_access_log_bucket
+      prefix  = "alb"
+      enabled = true
+    }
+  }
 }
 
 resource "aws_lb_target_group" "api" {

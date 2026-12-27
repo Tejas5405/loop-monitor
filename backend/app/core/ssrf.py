@@ -47,10 +47,8 @@ def _is_private_or_reserved(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -
     # Loopback is exempt only when explicitly enabled (test/dev opt-in).
     if ip.is_loopback and settings.ssrf_allow_loopback:
         return False
-    if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
-        return True
-    # is_site_local exists only on IPv6Address.
-    if isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local:
+    # Central public-routability check using is_global.
+    if not ip.is_global:
         return True
     return False
 
@@ -83,6 +81,16 @@ def resolve_and_validate(url: str) -> PinnedTarget:
     hostname = parsed.hostname
     if not hostname:
         raise SSRFError("URL must include a hostname")
+
+    # Reject URLs with embedded credentials.
+    if parsed.username is not None or parsed.password is not None:
+        raise SSRFError("URLs with embedded credentials are not permitted")
+
+    # Normalize IDN hostname.
+    try:
+        hostname = hostname.encode("idna").decode("ascii")
+    except (UnicodeError, UnicodeDecodeError):
+        raise SSRFError(f"Invalid hostname: {hostname}") from None
 
     # 3. Reject literal IP addresses as hostnames (force DNS resolution).
     try:

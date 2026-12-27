@@ -48,6 +48,7 @@ class Settings(BaseSettings):
     monitoring_interval_seconds: int = 60
     monitoring_concurrency: int = 5
     monitoring_timeout_seconds: int = 10
+    max_response_body_bytes: int = Field(default=1_048_576)  # 1 MB default
     max_monitors_per_user: int = 20
     allowed_ports: str = "80,443"
     ssrf_allow_loopback: bool = Field(default=False)

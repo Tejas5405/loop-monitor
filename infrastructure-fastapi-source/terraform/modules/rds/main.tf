@@ -52,6 +52,7 @@ resource "aws_db_instance" "pulse" {
   vpc_security_group_ids = var.vpc_security_group_ids
   db_subnet_group_name   = var.db_subnet_group_name
   backup_retention_period = 7
+  storage_encrypted      = true
   skip_final_snapshot    = true
   deletion_protection    = false
   multi_az               = false

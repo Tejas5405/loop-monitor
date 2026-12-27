@@ -37,6 +37,18 @@ resource "aws_iam_role" "task" {
   })
 }
 
+variable "secret_arns" {
+  type    = list(string)
+  default = []
+  description = "ARNs of Secrets Manager secrets the task may read."
+}
+
+variable "ssm_parameter_arns" {
+  type    = list(string)
+  default = []
+  description = "ARNs of SSM parameters the task may read."
+}
+
 resource "aws_iam_role_policy" "task_secrets" {
   name = "pulse-${var.environment}-${var.name}-task-secrets"
   role = aws_iam_role.task.id
@@ -45,12 +57,16 @@ resource "aws_iam_role_policy" "task_secrets" {
     Statement = [
       {
         Effect = "Allow"
+        Action = "secretsmanager:GetSecretValue"
+        Resource = var.secret_arns
+      },
+      {
+        Effect = "Allow"
         Action = [
-          "secretsmanager:GetSecretValue",
           "ssm:GetParameter",
           "ssm:GetParameters"
         ]
-        Resource = "*"
+        Resource = var.ssm_parameter_arns
       }
     ]
   })

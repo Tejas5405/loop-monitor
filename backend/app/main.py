@@ -4,8 +4,11 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 
 from fastapi import FastAPI, Response
+from fastapi import status as http_status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.trustedhost import TrustedHostMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
 
 from app.api import (
     account,
@@ -21,6 +24,7 @@ from app.api import (
     webhooks,
 )
 from app.core.config import settings
+from app.core.database import engine
 from app.core.metrics import CONTENT_TYPE, metrics_page
 from app.core.rate_limit import RateLimitMiddleware, rate_limit_cleanup_loop
 
@@ -73,7 +77,22 @@ app.include_router(webhooks.router, prefix="/api/v1")
 
 @app.get("/health")
 def health():
+    """Liveness: confirms the application process is alive."""
     return {"status": "ok", "service": "pulse-backend"}
+
+
+@app.get("/ready")
+def ready():
+    """Readiness: confirms the application can reach PostgreSQL."""
+    try:
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return {"status": "ready", "service": "pulse-backend"}
+    except Exception:
+        return JSONResponse(
+            status_code=http_status.HTTP_503_SERVICE_UNAVAILABLE,
+            content={"status": "not_ready", "service": "pulse-backend"},
+        )
 
 
 @app.get("/metrics")
