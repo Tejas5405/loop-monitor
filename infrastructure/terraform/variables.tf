@@ -73,12 +73,38 @@ variable "acm_certificate_arn" {
   description = "Optional ACM TLS certificate ARN to enable HTTPS (443) and redirect HTTP (80) on the ALB"
   type        = string
   default     = ""
+
+  validation {
+    condition     = var.environment != "prod" || var.acm_certificate_arn != ""
+    error_message = "Production deployments require a valid ACM certificate ARN. Set acm_certificate_arn to enable HTTPS."
+  }
+
+  validation {
+    condition     = var.acm_certificate_arn == "" || can(regex("^arn:aws:acm:", var.acm_certificate_arn))
+    error_message = "acm_certificate_arn must be empty (dev) or a valid ACM ARN starting with arn:aws:acm:"
+  }
 }
 
 variable "allowed_origins" {
   description = "Comma-separated explicit HTTPS browser origins allowed by CORS on the Loop API"
   type        = string
   default     = ""
+
+  validation {
+    condition     = length(trimspace(var.allowed_origins)) > 0
+    error_message = "Every ECS environment requires explicit nonempty CORS origins."
+  }
+}
+
+variable "alb_access_log_bucket" {
+  description = "S3 bucket for ALB access logs. ALB access logging is mandatory in every environment."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = length(trimspace(var.alb_access_log_bucket)) > 0
+    error_message = "Every environment requires a nonempty ALB access log bucket name."
+  }
 }
 
 variable "github_repo" {
@@ -91,4 +117,10 @@ variable "github_oidc_provider_arn" {
   description = "Optional existing IAM OIDC provider ARN for token.actions.githubusercontent.com"
   type        = string
   default     = ""
+}
+
+variable "trusted_hosts" {
+  description = "Comma-separated trusted hostnames for the FastAPI backend"
+  type        = string
+  default     = "localhost,127.0.0.1"
 }

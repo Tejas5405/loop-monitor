@@ -1,0 +1,25 @@
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: "pulse-backend"
+    static_configs:
+      - targets: ["backend:8000"]
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+
+  - job_name: "pulse-worker"
+    static_configs:
+      # The worker exposes Prometheus metrics on its own port (9101).
+      - targets: ["worker:9101"]
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  - job_name: "db"
+    static_configs:
+      - targets: ["db:9187"]  # postgres_exporter (optional)

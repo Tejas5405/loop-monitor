@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.7.0"
+  required_version = ">= 1.9.0"
 
   required_providers {
     aws = {
@@ -218,6 +218,94 @@ resource "aws_iam_role_policy" "github_deploy_policy" {
   name   = "${var.project_name}-${var.environment}-deploy-policy"
   role   = aws_iam_role.github_deploy[0].id
   policy = data.aws_iam_policy_document.github_deploy_permissions[0].json
+}
+
+# 7. S3 Bucket for ALB Access Logs (created only when alb_access_log_bucket is set)
+
+data "aws_caller_identity" "current" {
+  count = var.alb_access_log_bucket != "" ? 1 : 0
+}
+
+resource "aws_s3_bucket" "alb_access_logs" { # NOSONAR
+  count  = var.alb_access_log_bucket != "" ? 1 : 0
+  bucket = var.alb_access_log_bucket
+  tags = {
+    Name        = "${var.project_name}-${var.environment}-alb-access-logs"
+    Environment = var.environment
+  }
+
+  lifecycle_rule {
+    id      = "expire-alb-access-logs"
+    enabled = true
+    prefix  = "alb/"
+    expiration {
+      days = var.environment == "prod" ? 90 : 7
+    }
+  }
+}
+
+resource "aws_s3_bucket_public_access_block" "alb_access_logs" {
+  count                   = var.alb_access_log_bucket != "" ? 1 : 0
+  bucket                  = aws_s3_bucket.alb_access_logs[0].id
+  block_public_acls       = true
+  block_public_policy     = true
+  ignore_public_acls      = true
+  restrict_public_buckets = true
+}
+
+resource "aws_s3_bucket_server_side_encryption_configuration" "alb_access_logs" {
+  count  = var.alb_access_log_bucket != "" ? 1 : 0
+  bucket = aws_s3_bucket.alb_access_logs[0].id
+
+  rule {
+    apply_server_side_encryption_by_default {
+      sse_algorithm = "AES256"
+    }
+  }
+}
+
+resource "aws_s3_bucket_policy" "alb_access_logs" {
+  count  = var.alb_access_log_bucket != "" ? 1 : 0
+  bucket = aws_s3_bucket.alb_access_logs[0].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Sid    = "AllowELBLogDelivery"
+        Effect = "Allow"
+        Principal = {
+          Service = "logdelivery.elasticloadbalancing.amazonaws.com"
+        }
+        Action   = "s3:PutObject"
+        Resource = "${aws_s3_bucket.alb_access_logs[0].arn}/alb/AWSLogs/${data.aws_caller_identity.current[0].account_id}/*"
+        Condition = {
+          ArnLike = {
+            "aws:SourceArn" = "arn:aws:elasticloadbalancing:${var.aws_region}:${data.aws_caller_identity.current[0].account_id}:loadbalancer/*"
+          }
+        }
+      },
+      {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource = [
+          aws_s3_bucket.alb_access_logs[0].arn,
+          "${aws_s3_bucket.alb_access_logs[0].arn}/*"
+        ]
+        Condition = {
+          Bool = {
+            "aws:SecureTransport" = "false"
+          }
+        }
+      }
+    ]
+  })
+
+  depends_on = [
+    aws_s3_bucket_public_access_block.alb_access_logs,
+    aws_s3_bucket_server_side_encryption_configuration.alb_access_logs,
+  ]
 }
 
 # 7. Private, Encrypted RDS PostgreSQL 16 Instance

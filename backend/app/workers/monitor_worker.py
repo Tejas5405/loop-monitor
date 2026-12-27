@@ -1,0 +1,274 @@
+"""Pulse monitoring worker — background process that runs due health checks.
+
+The worker claims monitors with a lease, performs the (slow) HTTP check outside
+the database transaction, and persists results in short transactions. If the
+worker dies mid-check the lease expires and another worker reclaims the monitor.
+
+Exposes /metrics on a separate port (default 9101) and writes a heartbeat row so
+liveness and queue depth are observable from the API/DB.
+"""
+
+import asyncio
+import os
+import signal
+import socket
+import sys
+import threading
+import time
+import traceback
+from datetime import UTC, datetime, timedelta
+
+from prometheus_client import start_http_server
+from sqlalchemy import func, or_, update
+from sqlmodel import Session, select
+
+from app.core.config import settings
+from app.core.database import engine
+from app.models.db import Monitor, User, WorkerHeartbeat
+from app.monitoring.checker import MonitorChecker
+from app.services import incident as incident_service
+from app.services import monitor as monitor_service
+from app.services import notification as notification_service
+from app.workers.metrics import (
+    monitors_total,
+    monitors_up,
+    worker_active_jobs,
+    worker_last_success_timestamp,
+    worker_queued_monitors,
+    worker_up,
+)
+
+
+def _aware(value: datetime | None) -> datetime | None:
+    """Normalize a DB datetime to UTC-aware (SQLite returns naive values)."""
+    if value is not None and value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value
+
+
+class MonitorWorker:
+    """Background worker that claims due monitors and runs real HTTP checks."""
+
+    def __init__(
+        self,
+        poll_interval: int | None = None,
+        concurrency: int | None = None,
+        worker_id: str | None = None,
+        lease_seconds: int | None = None,
+        metrics_port: int | None = None,
+    ):
+        self.poll_interval = poll_interval or settings.monitoring_interval_seconds
+        configured = concurrency or settings.monitoring_concurrency
+        # Never exceed the configured global concurrency cap.
+        self.concurrency = max(1, min(configured, settings.monitoring_concurrency))
+        self.worker_id = worker_id or f"{socket.gethostname()}:{os.getpid()}"
+        self.lease_seconds = lease_seconds or max(30, settings.monitoring_timeout_seconds * 3)
+        self.metrics_port = metrics_port or settings.worker_metrics_port
+        self._running = False
+        self._checker = MonitorChecker(timeout_seconds=settings.monitoring_timeout_seconds)
+        self._hostname = socket.gethostname()
+        self._started_at = datetime.now(UTC)
+        self._last_success_at: datetime | None = None
+        self._active_jobs = 0
+        self._queued = 0
+
+    def run(self) -> None:
+        self._running = True
+        worker_up.set(1)
+
+        try:
+            start_http_server(self.metrics_port)
+        except OSError as exc:
+            print(f"[worker] metrics server on :{self.metrics_port} unavailable: {exc}", file=sys.stderr)
+
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        stop = asyncio.Event()
+
+        def handle_signal(signum, frame):
+            stop.set()
+
+        signal.signal(signal.SIGTERM, handle_signal)
+        signal.signal(signal.SIGINT, handle_signal)
+
+        heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
+        heartbeat.start()
+
+        try:
+            loop.run_until_complete(self._run_loop(stop))
+        finally:
+            worker_up.set(0)
+            loop.close()
+
+    async def _run_loop(self, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            try:
+                await self._tick(stop)
+            except Exception:  # noqa: BLE001
+                traceback.print_exc()
+            try:
+                await asyncio.wait_for(stop.wait(), timeout=self.poll_interval)
+            except TimeoutError:
+                pass
+
+    def _update_monitor_gauges(self) -> None:
+        total_statement = select(func.count(Monitor.id))
+        up_statement = select(func.count(Monitor.id)).where(Monitor.current_status == "up")
+        with Session(engine) as session:
+            monitors_total.set(int(session.exec(total_statement).one()))
+            monitors_up.set(int(session.exec(up_statement).one()))
+
+    def _count_due(self, now: datetime) -> int:
+        statement = select(func.count(Monitor.id)).where(
+            Monitor.enabled.is_(True),
+            Monitor.next_check_at <= now,
+            or_(Monitor.lease_expires_at.is_(None), Monitor.lease_expires_at <= now),
+        )
+        with Session(engine) as session:
+            return int(session.exec(statement).one())
+
+    async def _tick(self, stop: asyncio.Event) -> None:
+        while not stop.is_set():
+            available = self.concurrency - self._active_jobs
+            if available <= 0:
+                await asyncio.sleep(0.1)
+                continue
+
+            now = datetime.now(UTC)
+            with Session(engine) as session:
+                due = monitor_service.claim_due_monitors(
+                    session,
+                    limit=available,
+                    now=now,
+                    lease_seconds=self.lease_seconds,
+                    worker_id=self.worker_id,
+                    commit=True,
+                )
+                # Collect IDs before the session closes: ORM instances are detached
+                # afterwards and must not be used outside this scope.
+                due_ids = [monitor.id for monitor in due]
+
+            self._queued = self._count_due(now)
+            worker_queued_monitors.set(self._queued)
+            self._update_monitor_gauges()
+
+            with Session(engine) as session:
+                notification_service.retry_due_notifications(session, now)
+
+            if not due_ids:
+                return
+
+            # Process the whole batch concurrently while respecting the global
+            # concurrency cap. Claims are already leased, so parallel checks
+            # cannot duplicate work.
+            await asyncio.gather(*(self._process_monitor(monitor_id) for monitor_id in due_ids))
+
+    async def _process_monitor(self, monitor_id: int) -> None:
+        self._active_jobs += 1
+        worker_active_jobs.set(self._active_jobs)
+        try:
+            with Session(engine) as session:
+                monitor = session.get(Monitor, monitor_id)
+                if monitor is None:
+                    return
+                now = datetime.now(UTC)
+                lease_expires_at = _aware(monitor.lease_expires_at)
+                if monitor.claimed_by != self.worker_id or (
+                    lease_expires_at is not None and lease_expires_at < now
+                ):
+                    # Lease was lost or reassigned; do not double-check.
+                    return
+
+                # A per-monitor timeout can exceed the global worker timeout,
+                # so extend the lease before the slow request. The conditional
+                # update prevents overwriting a lease reassigned meanwhile.
+                extended_lease = now + timedelta(
+                    seconds=max(self.lease_seconds, monitor.timeout_seconds * 3 + 30)
+                )
+                renewed = session.execute(
+                    update(Monitor)
+                    .where(Monitor.id == monitor.id, Monitor.claimed_by == self.worker_id)
+                    .values(lease_expires_at=extended_lease)
+                )
+                if renewed.rowcount != 1:
+                    return
+                session.commit()
+
+                result = self._checker.check(
+                    monitor.url,
+                    method=monitor.http_method,
+                    expected_status_code=monitor.expected_status_code,
+                    timeout_seconds=monitor.timeout_seconds,
+                )
+                monitor_service.update_monitor_after_check(
+                    session,
+                    monitor,
+                    status_code=result.status_code,
+                    latency_ms=result.latency_ms,
+                    success=result.success,
+                    error_message=result.error_message,
+                    response_size_bytes=result.response_size_bytes,
+                    now=now,
+                )
+                session.refresh(monitor)
+                owner = session.get(User, monitor.user_id)
+                recipient = owner.email if owner is not None and owner.is_active else None
+                incident_service.process_incident_state(
+                    session,
+                    monitor,
+                    success=result.success,
+                    check_error=result.error_message,
+                    now=now,
+                    recipient=recipient,
+                )
+                if result.success:
+                    self._last_success_at = now
+                    worker_last_success_timestamp.set(now.timestamp())
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+        finally:
+            self._active_jobs -= 1
+            worker_active_jobs.set(self._active_jobs)
+
+    def _heartbeat_loop(self) -> None:
+        while True:
+            try:
+                self._write_heartbeat()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[worker] heartbeat error: {exc}", file=sys.stderr)
+            time.sleep(max(1, settings.worker_heartbeat_seconds))
+
+    def _write_heartbeat(self) -> None:
+        now = datetime.now(UTC)
+        with Session(engine) as session:
+            heartbeat = session.exec(
+                select(WorkerHeartbeat).where(WorkerHeartbeat.worker_id == self.worker_id)
+            ).first()
+            if heartbeat is None:
+                heartbeat = WorkerHeartbeat(
+                    worker_id=self.worker_id,
+                    hostname=self._hostname,
+                    started_at=self._started_at,
+                    last_success_at=self._last_success_at,
+                )
+                session.add(heartbeat)
+            heartbeat.hostname = self._hostname
+            heartbeat.last_seen_at = now
+            heartbeat.active_jobs = self._active_jobs
+            heartbeat.queued_count = self._queued
+            heartbeat.last_success_at = self._last_success_at
+            heartbeat.status = "healthy"
+            session.commit()
+
+
+def main() -> None:
+    worker = MonitorWorker(
+        poll_interval=settings.monitoring_interval_seconds,
+        concurrency=settings.monitoring_concurrency,
+    )
+    print(f"[worker] Pulse monitoring worker starting (id={worker.worker_id})...")
+    worker.run()
+
+
+if __name__ == "__main__":
+    main()

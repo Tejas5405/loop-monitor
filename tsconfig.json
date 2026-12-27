@@ -4,7 +4,9 @@
     "experimentalDecorators": true,
     "useDefineForClassFields": false,
     "module": "ESNext",
-    "types": ["vite/client"],
+    "types": [
+      "vite/client"
+    ],
     "lib": [
       "ES2022",
       "DOM",
@@ -24,5 +26,24 @@
     "allowImportingTsExtensions": true,
     "noEmit": true
   },
-  "exclude": ["dist"]
+  "exclude": [
+    "dist",
+    "node_modules",
+    "frontend-fastapi-source",
+    "backend",
+    "docs",
+    "docs-fastapi-source",
+    "infrastructure",
+    "infrastructure-fastapi-source",
+    "monitoring",
+    "monitoring-fastapi-source",
+    "nginx",
+    "nginx-fastapi-source",
+    "fastapi-source-root"
+  ],
+  "include": [
+    "src",
+    "server",
+    "scripts"
+  ]
 }

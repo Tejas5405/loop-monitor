@@ -1,0 +1,70 @@
+{
+  "dashboard": {
+    "id": null,
+    "title": "Pulse — Uptime & Deployment Monitoring",
+    "tags": ["pulse", "uptime", "monitoring"],
+    "timezone": "browser",
+    "schemaVersion": 38,
+    "version": 2,
+    "refresh": "30s",
+    "panels": [
+      {
+        "type": "stat",
+        "title": "Up Monitors",
+        "targets": [{ "expr": "pulse_monitors_up", "refId": "A" }],
+        "gridPos": { "x": 0, "y": 0, "w": 4, "h": 4 }
+      },
+      {
+        "type": "stat",
+        "title": "Down Monitors",
+        "targets": [{ "expr": "pulse_monitors_total - pulse_monitors_up", "refId": "A" }],
+        "gridPos": { "x": 4, "y": 0, "w": 4, "h": 4 }
+      },
+      {
+        "type": "stat",
+        "title": "Worker Up",
+        "targets": [{ "expr": "pulse_worker_up", "refId": "A" }],
+        "gridPos": { "x": 8, "y": 0, "w": 4, "h": 4 }
+      },
+      {
+        "type": "stat",
+        "title": "Queued Monitors",
+        "targets": [{ "expr": "pulse_worker_queued_monitors", "refId": "A" }],
+        "gridPos": { "x": 12, "y": 0, "w": 4, "h": 4 }
+      },
+      {
+        "type": "graph",
+        "title": "Check Latency (ms, aggregate)",
+        "targets": [{ "expr": "avg(pulse_check_latency_seconds) * 1000", "refId": "A" }],
+        "gridPos": { "x": 0, "y": 4, "w": 8, "h": 8 }
+      },
+      {
+        "type": "graph",
+        "title": "Checks by Outcome",
+        "targets": [{ "expr": "sum by (outcome) (rate(pulse_checks_total[5m]))", "refId": "A" }],
+        "gridPos": { "x": 8, "y": 4, "w": 8, "h": 8 }
+      },
+      {
+        "type": "stat",
+        "title": "Active Jobs",
+        "targets": [{ "expr": "pulse_worker_active_jobs", "refId": "A" }],
+        "gridPos": { "x": 0, "y": 12, "w": 6, "h": 4 }
+      },
+      {
+        "type": "stat",
+        "title": "Seconds Since Last Worker Success",
+        "targets": [{ "expr": "time() - pulse_worker_last_success_timestamp", "refId": "A" }],
+        "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+        "gridPos": { "x": 6, "y": 12, "w": 6, "h": 4 }
+      },
+      {
+        "type": "stat",
+        "title": "Rate Limited Requests (total)",
+        "targets": [{ "expr": "sum(pulse_rate_limited_total)", "refId": "A" }],
+        "gridPos": { "x": 12, "y": 12, "w": 6, "h": 4 }
+      }
+    ],
+    "time": { "from": "now-6h", "to": "now" }
+  },
+  "overwrite": true
+}

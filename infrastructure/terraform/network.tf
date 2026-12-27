@@ -146,9 +146,9 @@ resource "aws_security_group" "api" {
   vpc_id      = aws_vpc.main.id
 
   ingress {
-    description     = "ALB to API port 3000"
-    from_port       = 3000
-    to_port         = 3000
+    description     = "ALB to API port 8000"
+    from_port       = 8000
+    to_port         = 8000
     protocol        = "tcp"
     security_groups = [aws_security_group.alb.id]
   }
@@ -175,6 +175,20 @@ resource "aws_security_group" "worker" {
   }
 }
 
+resource "aws_security_group" "migrate" {
+  name        = "${var.project_name}-${var.environment}-migrate-sg"
+  description = "One-shot migration task (no inbound; outbound DB and DNS only)"
+  vpc_id      = aws_vpc.main.id
+
+  egress {
+    description = "Outbound database, DNS and HTTPS"
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
 resource "aws_security_group" "rds" {
   name        = "${var.project_name}-${var.environment}-rds-sg"
   description = "Private PostgreSQL access from Loop API and Worker tasks only"
@@ -189,11 +203,19 @@ resource "aws_security_group" "rds" {
   }
 
   ingress {
-    description     = "PostgreSQL from Worker and Migration tasks"
+    description     = "PostgreSQL from Worker tasks"
     from_port       = 5432
     to_port         = 5432
     protocol        = "tcp"
     security_groups = [aws_security_group.worker.id]
+  }
+
+  ingress {
+    description     = "PostgreSQL from Migration tasks"
+    from_port       = 5432
+    to_port         = 5432
+    protocol        = "tcp"
+    security_groups = [aws_security_group.migrate.id]
   }
 }
 

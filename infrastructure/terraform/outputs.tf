@@ -19,7 +19,7 @@ output "private_subnet_ids" {
 }
 
 output "worker_security_group_id" {
-  description = "Security group ID for the Loop worker and one-shot migration task"
+  description = "Security group ID for the Loop worker service only"
   value       = aws_security_group.worker.id
 }
 
@@ -46,4 +46,9 @@ output "rds_endpoint" {
 output "github_deploy_role_arn" {
   description = "IAM role ARN for GitHub Actions OIDC deployments (when OIDC provider ARN is supplied)"
   value       = length(aws_iam_role.github_deploy) > 0 ? aws_iam_role.github_deploy[0].arn : null
+}
+
+output "migration_security_group_id" {
+  description = "Security group ID for the one-shot Alembic migration task"
+  value       = aws_security_group.migrate.id
 }
