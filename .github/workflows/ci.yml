@@ -246,7 +246,7 @@ jobs:
           export PATH="$INSTALL_DIR:$PATH"
 
           terraform version
-          test "$(terraform version -json | python3 -c 'import json,sys; print(json.load(sys.stdin)[\"terraform_version\"])')" = "${TF_VERSION}"
+          test "$(terraform version -json | python3 -c 'import json,sys; print(json.load(sys.stdin)["terraform_version"])')" = "${TF_VERSION}"
 
       - name: Terraform format check
         working-directory: infrastructure/terraform
