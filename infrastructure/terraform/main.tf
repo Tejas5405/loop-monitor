@@ -226,7 +226,7 @@ data "aws_caller_identity" "current" {
   count = var.alb_access_log_bucket != "" ? 1 : 0
 }
 
-resource "aws_s3_bucket" "alb_access_logs" {  # NOSONAR
+resource "aws_s3_bucket" "alb_access_logs" { # NOSONAR
   count  = var.alb_access_log_bucket != "" ? 1 : 0
   bucket = var.alb_access_log_bucket
   tags = {
