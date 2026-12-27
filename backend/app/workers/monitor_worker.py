@@ -323,7 +323,7 @@ class MonitorWorker:
         with Session(engine) as session:
             session.execute(
                 update(Monitor)
-                .where(Monitor.claimed_by == self.worker_id)
+                .where(Monitor.claimed_by == self.worker_id)  # type: ignore[arg-type]
                 .values(claimed_by=None, claimed_at=None, lease_expires_at=None)
             )
             session.commit()
