@@ -4,11 +4,14 @@
 
 ## Production Topology
 
-- **Amazon ECR**: Immutable container repository with `scan_on_push = true`.
-- **Amazon ECS Fargate**: Separate services for the Loop API and Monitoring Worker.
+- **Amazon ECR**: Immutable container repositories with `scan_on_push = true`.
+  - `loop-monitor`: backend images (API, worker, one-shot migration).
+  - `loop-monitor-frontend`: React + Nginx frontend image (decoupled lifecycle from backend).
+- **Amazon ECS Fargate**: Separate services for the Loop API, Monitoring Worker, and React frontend.
 - **Amazon RDS PostgreSQL**: Private, encrypted `db.t4g.micro` with 7-day automated backups.
 - **AWS Secrets Manager**: Stores `JWT_SECRET`, `DATABASE_URL`, and SMTP credentials.
 - **Amazon CloudWatch**: Structured JSON logs (14-day retention) and Container Insights.
+- **Application Load Balancer**: Public-facing ALB with TLS (ACM) and HTTP→HTTPS redirect. Routes `/api/v1/*` to the FastAPI API (port `8000`, `/ready` health check) and all other traffic to the frontend (port `8080`, `/healthz` health check).
 - **GitHub Actions OIDC**: Federates deployments via short-lived STS tokens scoped strictly to the `loop-monitor` repository.
 
 ## Steps (Authorized Environments Only)

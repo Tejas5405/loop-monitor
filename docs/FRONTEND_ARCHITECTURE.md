@@ -67,3 +67,15 @@ Stage 4 verification completed with:
 - `npm test`: 68 tests passed
 - `npm run build`: passed
 - `npm ci`: failed because the committed lockfile is missing platform-specific optional dependency entries on this machine; `npm install` was used to complete verification
+
+## AWS Hosting (Stage 10.3C)
+
+The React frontend is built into a production container (`Dockerfile.frontend`) and hosted on AWS ECS/Fargate:
+
+- **Image**: multi-stage build; Vite build output served by Nginx (`nginx:1.30.9-alpine`) on port `8080`. Non-root `nginx` user. Healthcheck `GET /healthz`.
+- **Repository**: dedicated Amazon ECR repository `loop-monitor-frontend` (immutable tags, `scan_on_push`, AES-256 encryption, lifecycle policy), decoupled from the backend `loop-monitor` repository.
+- **Compute**: ECS Fargate task definition (`loop-monitor-<env>-frontend`) + service (`loop-monitor-<env>-frontend`) in private subnets, behind the Application Load Balancer, zero public ingress.
+- **Load balancing**: the ALB forwards `/api/v1/*` to the FastAPI API target group (port `8000`, path preserved, not stripped) and all other traffic to the frontend target group (port `8080`). API health checks use `/ready`; frontend health checks use `/healthz`.
+- **SPA routing**: Nginx `try_files $uri $uri/ /index.html` enables direct navigation and page refreshes for client-side routes.
+- **Security**: frontend security group allows `8080` only from the ALB security group. Worker metrics (`9101`) are not exposed through the ALB. TLS (ACM) on the ALB with HTTP→HTTPS redirect when `acm_certificate_arn` is set.
+- **Logging**: CloudWatch log group `/ecs/loop-monitor-<env>/frontend`.

@@ -17,9 +17,11 @@
 
 1. **Network (`network.tf`):** 2-AZ VPC, public subnets for ALB, private subnets for ECS API, ECS Worker, one-shot migration task, and RDS PostgreSQL 16.
 2. **Compute (`ecs.tf`):**
-   - `loop-monitor-<env>-migrate`: One-shot Fargate task running `server/migrate.ts` with PostgreSQL advisory locking.
-   - `loop-monitor-<env>-api`: Stateless Fargate API behind ALB (`/api/health/ready` healthcheck, `ENABLE_EMBEDDED_WORKER=false`).
-   - `loop-monitor-<env>-worker`: Separate Fargate worker running `server/worker-main.ts` with zero public ingress.
+   - `loop-monitor-<env>-migrate`: One-shot Fargate task running `alembic upgrade head` with PostgreSQL advisory locking.
+   - `loop-monitor-<env>-api`: Stateless Fargate API behind ALB (`/ready` healthcheck on port 8000).
+   - `loop-monitor-<env>-worker`: Separate Fargate worker running `app/workers/monitor_worker.py` with zero public ingress (metrics port 9101 not exposed via ALB).
+   - `loop-monitor-<env>-frontend`: Fargate service serving the React SPA via Nginx on port 8080 (`/healthz` healthcheck), zero public ingress.
+3. **Ingress & routing (ALB):** `/api/v1/*` → API target group (port 8000, path preserved); all other traffic → frontend target group (port 8080). TLS via ACM with HTTP→HTTPS redirect in prod.
 3. **Storage & Secrets (`main.tf`):** Private encrypted RDS PostgreSQL 16 (`manage_master_user_password = true`), AWS Secrets Manager secret JSON (`DATABASE_URL`, `JWT_SECRET`, optional SMTP), immutable ECR repository with lifecycle rules.
 4. **CI/CD (`.github/workflows/deploy.yml`):** GitHub Actions assumes an IAM role via **OIDC** scoped strictly to `repo:<owner>/loop-monitor:environment:<dev|prod>` (zero long-lived AWS access keys).
 

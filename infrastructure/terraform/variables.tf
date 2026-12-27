@@ -63,6 +63,12 @@ variable "worker_desired_count" {
   default     = 1
 }
 
+variable "frontend_desired_count" {
+  description = "Number of ECS Fargate tasks for the Loop frontend service"
+  type        = number
+  default     = 1
+}
+
 variable "container_image_tag" {
   description = "Immutable Git commit SHA tag pushed to Amazon ECR"
   type        = string

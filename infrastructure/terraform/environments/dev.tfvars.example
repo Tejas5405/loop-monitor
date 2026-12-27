@@ -6,6 +6,7 @@ db_instance_class    = "db.t4g.micro"
 enable_nat_gateway   = true
 api_desired_count    = 1
 worker_desired_count = 1
+frontend_desired_count = 1
 container_image_tag  = "bootstrap"
 allowed_origins      = "http://localhost:3000,http://127.0.0.1:3000"
 github_repo          = "OWNER/loop-monitor"
