@@ -1,4 +1,5 @@
 import asyncio
+from datetime import UTC, datetime
 import signal
 import threading
 
@@ -82,3 +83,37 @@ def test_heartbeat_stops_with_final_status(monkeypatch):
     # simulate run() final heartbeat call
     w._write_heartbeat(status="stopped")
     assert "stopped" in statuses
+
+
+import os
+
+def _pg_engine():
+    url = os.environ.get("DATABASE_TEST_URL", "")
+    if not url.startswith("postgres"):
+        return None
+    from sqlmodel import create_engine
+    return create_engine(url)
+
+
+def test_two_workers_never_claim_same_monitor():
+    engine = _pg_engine()
+    if engine is None:
+        pytest.skip("postgres required")
+    from sqlmodel import Session
+    from app.services import monitor as ms
+    from app.models.db import Monitor, User
+    # seed one due monitor
+    with Session(engine) as s:
+        import uuid
+        u = User(email=f"t-{uuid.uuid4()}@x.com", hashed_password="x", is_active=True)
+        s.add(u); s.commit(); s.refresh(u)
+        m = Monitor(user_id=u.id, name="m", url="https://example.com/", interval_seconds=60, timeout_seconds=5)
+        m.next_check_at = datetime.now(UTC)
+        s.add(m); s.commit(); s.refresh(m)
+        mid = m.id
+    now = datetime.now(UTC)
+    with Session(engine) as s:
+        a = ms.claim_due_monitors(s, limit=1, now=now, lease_seconds=30, worker_id="wA", commit=True)
+    with Session(engine) as s:
+        b = ms.claim_due_monitors(s, limit=1, now=now, lease_seconds=30, worker_id="wB", commit=True)
+    assert not (a and b)
