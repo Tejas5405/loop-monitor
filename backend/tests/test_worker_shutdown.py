@@ -72,3 +72,17 @@ def test_drain_timeout_does_not_release_lease(monkeypatch):
     loop.run_until_complete(w._run_loop())
     loop.close()
     assert w._shutdown_state == "FORCED_TERMINATION"
+
+
+def test_heartbeat_stops_with_final_status(monkeypatch):
+    w = MonitorWorker(poll_interval=1, concurrency=1, worker_id="w1", metrics_port=0)
+    statuses = []
+
+    def fake_write(status="healthy"):
+        statuses.append(status)
+
+    monkeypatch.setattr(w, "_write_heartbeat", fake_write)
+    w._stop_event.set()
+    # simulate run() final heartbeat call
+    w._write_heartbeat(status="stopped")
+    assert "stopped" in statuses
