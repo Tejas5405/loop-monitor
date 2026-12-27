@@ -255,9 +255,10 @@ class MonitorWorker:
                     expected_status_code=monitor.expected_status_code,
                     timeout_seconds=monitor.timeout_seconds,
                 )
-                monitor_service.update_monitor_after_check(
+                persisted = monitor_service.update_monitor_after_check(
                     session,
                     monitor,
+                    lease_owner=self.worker_id,
                     status_code=result.status_code,
                     latency_ms=result.latency_ms,
                     success=result.success,
@@ -265,6 +266,8 @@ class MonitorWorker:
                     response_size_bytes=result.response_size_bytes,
                     now=now,
                 )
+                if persisted is None:
+                    return
                 session.refresh(monitor)
                 owner = session.get(User, monitor.user_id)
                 recipient = owner.email if owner is not None and owner.is_active else None

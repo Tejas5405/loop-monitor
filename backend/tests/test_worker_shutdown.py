@@ -117,3 +117,38 @@ def test_two_workers_never_claim_same_monitor():
     with Session(engine) as s:
         b = ms.claim_due_monitors(s, limit=1, now=now, lease_seconds=30, worker_id="wB", commit=True)
     assert not (a and b)
+
+
+def test_stale_worker_cannot_write_result():
+    import uuid
+    engine = _pg_engine()
+    if engine is None:
+        pytest.skip("postgres required")
+    from sqlmodel import Session
+    from app.services import monitor as ms
+    from app.models.db import Monitor, User, CheckResult, Incident, Notification
+    with Session(engine) as s:
+        u = User(email=f"s-{uuid.uuid4()}@x.com", hashed_password="x", is_active=True)
+        s.add(u); s.commit(); s.refresh(u)
+        m = Monitor(user_id=u.id, name="m", url="https://example.com/", interval_seconds=60, timeout_seconds=5)
+        m.next_check_at = datetime.now(UTC)
+        s.add(m); s.commit(); s.refresh(m)
+        mid = m.id
+    now = datetime.now(UTC)
+    # A claims
+    with Session(engine) as s:
+        a_monitors = ms.claim_due_monitors(s, limit=1, now=now, lease_seconds=1, worker_id="wA", commit=True)
+        assert a_monitors
+    # lease expires, B reclaims
+    import time; time.sleep(1.1)
+    now2 = datetime.now(UTC)
+    with Session(engine) as s:
+        b_monitors = ms.claim_due_monitors(s, limit=1, now=now2, lease_seconds=30, worker_id="wB", commit=True)
+        assert b_monitors
+    # A attempts to save
+    with Session(engine) as s:
+        mon = s.get(Monitor, mid)
+        res = ms.update_monitor_after_check(s, mon, lease_owner="wA", status_code=200, latency_ms=1.0, success=True, error_message=None, response_size_bytes=10, now=now2)
+    assert res is None
+    with Session(engine) as s:
+        assert s.exec(__import__("sqlmodel").select(CheckResult).where(CheckResult.monitor_id == mid)).first() is None
