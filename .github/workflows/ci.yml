@@ -260,7 +260,7 @@ jobs:
           echo "Runner: $(uname -s) $(uname -m)"
           terraform version
 
-          grep -q 'version = "5.100.0"' .terraform.lock.hcl
+          grep -Eq 'version[[:space:]]*=[[:space:]]*"5\.100\.0"' .terraform.lock.hcl
           grep -q 'h1:edXOJWE4ORX8Fm+dpVpICzMZJat4AX0VRCAy/xkcOc0=' .terraform.lock.hcl
 
           TF_DATA_DIR="$(mktemp -d)"
