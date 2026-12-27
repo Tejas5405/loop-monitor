@@ -73,7 +73,10 @@ docker build \
   .
 
 echo "=== Validate docker compose ==="
-docker compose config --quiet
+POSTGRES_PASSWORD=ci_validation_placeholder_only \
+  JWT_SECRET=ci_validation_placeholder_secret_minimum_32_chars \
+  GRAFANA_ADMIN_PASSWORD=ci_validation_placeholder_only \
+  docker compose config --quiet
 
 echo "=== TEST 1: Default image without 'api' DNS alias ==="
 docker network create "$NET_DEFAULT" >/dev/null
