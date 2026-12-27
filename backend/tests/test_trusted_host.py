@@ -1,9 +1,8 @@
+from app.main import TrustedHostMiddleware
 from starlette.applications import Starlette
 from starlette.responses import PlainTextResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
-
-from app.main import TrustedHostMiddleware
 
 
 async def homepage(request):

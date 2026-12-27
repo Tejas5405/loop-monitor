@@ -8,6 +8,7 @@ from fastapi import status as http_status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from sqlalchemy import text
+from starlette.middleware.trustedhost import TrustedHostMiddleware as _TrustedHostMiddleware
 
 from app.api import (
     account,
@@ -57,8 +58,6 @@ app.add_middleware(
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
 )
-
-from starlette.middleware.trustedhost import TrustedHostMiddleware as _TrustedHostMiddleware
 
 
 class TrustedHostMiddleware(_TrustedHostMiddleware):
