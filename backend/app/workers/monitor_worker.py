@@ -185,6 +185,7 @@ class MonitorWorker:
                 return
 
             now = datetime.now(UTC)
+            print(f"[worker DEBUG] _tick: claim now={now.isoformat()} wid={self.worker_id} avail={available}", flush=True)
             with Session(engine) as session:
                 due = monitor_service.claim_due_monitors(
                     session,
@@ -194,9 +195,8 @@ class MonitorWorker:
                     worker_id=self.worker_id,
                     commit=True,
                 )
-                # Collect IDs before the session closes: ORM instances are detached
-                # afterwards and must not be used outside this scope.
                 due_ids = [monitor.id for monitor in due]
+            print(f"[worker DEBUG] _tick: claim returned {len(due_ids)} ids={due_ids}", flush=True)
 
             self._queued = self._count_due(now)
             worker_queued_monitors.set(self._queued)
