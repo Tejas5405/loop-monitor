@@ -193,7 +193,6 @@ _log "slow_server_started port=$PORT"
 # 10. Worker container creation
 ###############################################################################
 _stage "worker_start"
-_cleanup_containers
 docker run -d --name "$WORKER_CONTAINER" --network "$NETWORK_MODE" \
   -e DATABASE_URL="$DBURL" -e SECRET_KEY="$SECRET_KEY" \
   -e MONITORING_INTERVAL_SECONDS=1 -e SSRF_ALLOW_LOOPBACK=true \
