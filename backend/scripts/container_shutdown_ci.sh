@@ -175,8 +175,12 @@ _stage "slow_server"
 python3 - "$PORT" <<'PY' &
 import socket, sys, time
 port = int(sys.argv[1])
-s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-s.bind(("127.0.0.1", port)); s.listen(1)
+s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+try:
+    s.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+except (AttributeError, OSError):
+    pass
+s.bind(("::", port)); s.listen(1)
 open("/tmp/server_hit","w").write("1")
 conn, _ = s.accept()
 open("/tmp/worker_check_started","w").write("1")
