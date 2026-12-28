@@ -19,7 +19,7 @@ import traceback
 from datetime import UTC, datetime, timedelta
 
 from prometheus_client import start_http_server
-from sqlalchemy import func, or_, text, update
+from sqlalchemy import func, or_, update
 from sqlmodel import Session, select
 
 from app.core.config import settings
@@ -185,7 +185,6 @@ class MonitorWorker:
                 return
 
             now = datetime.now(UTC)
-            print(f"[worker DEBUG] _tick: claim now={now.isoformat()} wid={self.worker_id}", flush=True)
             with Session(engine) as session:
                 due = monitor_service.claim_due_monitors(
                     session,
@@ -195,11 +194,9 @@ class MonitorWorker:
                     worker_id=self.worker_id,
                     commit=True,
                 )
+                # Collect IDs before the session closes: ORM instances are detached
+                # afterwards and must not be used outside this scope.
                 due_ids = [monitor.id for monitor in due]
-            print(f"[worker DEBUG] _tick: claim_due_monitors returned {len(due_ids)} ids={due_ids}", flush=True)
-            with Session(engine) as session:
-                raw = session.execute(text("SELECT id FROM monitors WHERE enabled AND next_check_at <= now()")).all()
-            print(f"[worker DEBUG] _tick: raw SQL returned {len(raw)} ids={[r[0] for r in raw]}", flush=True)
 
             self._queued = self._count_due(now)
             worker_queued_monitors.set(self._queued)
@@ -226,7 +223,6 @@ class MonitorWorker:
             await asyncio.sleep(0)
 
     async def _process_monitor(self, monitor_id: int) -> None:
-        print(f"[worker DEBUG] _process_monitor: start mid={monitor_id} wid={self.worker_id}", flush=True)
         self._active_jobs += 1
         worker_active_jobs.set(self._active_jobs)
         try:
