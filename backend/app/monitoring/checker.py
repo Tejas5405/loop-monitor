@@ -70,7 +70,7 @@ class MonitorChecker:
             return CheckResult(status_code=None, latency_ms=None, success=False,
                               error_message="check timed out")
 
-    def _run(self, url, method, expected_status_code, timeout, deadline):
+    def _run(self, url, method, expected_status_code, timeout, deadline) -> CheckResult:
         try:
             target = resolve_and_validate(url)
         except SSRFError as exc:
