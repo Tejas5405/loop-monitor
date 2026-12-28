@@ -145,7 +145,7 @@ rm -f /tmp/pgisready.out
 _stage "database_connection"
 db_ok=0
 for i in $(seq 1 15); do
-  if PGPASSWORD="$DBPW" docker exec "$PG_CONTAINER" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT 1" >/tmp/dbcheck.out 2>&1; then
+  if PGPASSWORD="$DBPW" docker exec "$PG_CONTAINER" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT 1" >/tmp/dbcheck.out 2>&1; then
     db_ok=1
     _log "db_connect_ok database=$DBCI user=$DBCI attempt=$i"
     break
@@ -222,10 +222,10 @@ _log "worker_ready_server_up"
 # 12. Due monitor insertion
 ###############################################################################
 _stage "monitor_insert"
-docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tA -c \
-  "INSERT INTO users (email,hashed_password,is_active,created_at,updated_at) VALUES ('ci@x.com','x',true,now(),now()) RETURNING id;" >"$UID_LOG" 2>&1 || { _log "psql log:"; cat "$UID_LOG"; fail "insert user" 1; }
-USER_ID=$(tr -d '[:space:]' < "$UID_LOG")
-docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -c \
+docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tA -c \
+  "INSERT INTO users (email,hashed_password,is_active,created_at,updated_at) VALUES ('ci@x.com','x',true,now(),now());" >"$UID_LOG" 2>&1 || { _log "psql log:"; cat "$UID_LOG"; fail "insert user" 1; }
+USER_ID=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tA -c "SELECT id FROM users WHERE email='ci@x.com';") || fail "fetch user id" 1
+docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -c \
   "INSERT INTO monitors (user_id,name,url,monitor_type,http_method,expected_status_code,interval_seconds,timeout_seconds,failure_threshold,current_status,next_check_at,enabled,created_at,updated_at)
    VALUES ($USER_ID,'ci','http://127.0.0.1:$PORT/health','website','GET',200,60,5,3,'unknown',now() - interval '1 minute',true,now(),now());" >"$MON_LOG" 2>&1 || { _log "monitor log:"; cat "$MON_LOG"; fail "insert monitor" 1; }
 _log "monitor_inserted uid=$USER_ID"
@@ -264,8 +264,8 @@ _log "worker_exit code=$CODE"
 # 16. Database assertions
 ###############################################################################
 _stage "assertions"
-RESULTS=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT count(*) FROM check_results;")
-CLAIMED=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT claimed_by FROM monitors;")
+RESULTS=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT count(*) FROM check_results;")
+CLAIMED=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT claimed_by FROM monitors;")
 _log "RESULTS=$RESULTS CLAIMED_BY=$CLAIMED"
 [ "$CODE" = "0" ] || fail "worker exit code $CODE (expected 0)" 1
 [ "$RESULTS" = "1" ] || fail "check_results=$RESULTS (expected 1)" 1
