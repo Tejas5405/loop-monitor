@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Real-container worker shutdown test (CI only). No secrets in markers.
+# Real-container worker shutdown test (CI only). No secrets are ever printed.
+# Executes real Docker container shutdown against the production backend image.
 set -euo pipefail
 
 IMAGE="${IMAGE:-loop-monitor-backend:ci}"
@@ -14,52 +15,171 @@ export PYTHONUNBUFFERED=1
 export SSRF_ALLOW_LOOPBACK=true
 export ALLOWED_PORTS="80,443,${PORT}"
 
+PG_CONTAINER="pg-test"
+WORKER_CONTAINER="worker-test"
+# Coherent single topology: Docker host network. Postgres binds host 5432,
+# the worker reaches it at 127.0.0.1:5432, and the in-process test HTTP
+# server (running on the runner) is reachable by the worker at 127.0.0.1:$PORT.
+NETWORK_MODE="host"
+
 STAGE="start"
+# Captured command output (sanitized: never contains credentials).
+MIGRATE_LOG="$(mktemp)"
+UID_LOG="$(mktemp)"
+MON_LOG="$(mktemp)"
+PG_LOG="$(mktemp)"
+WORKER_LOG="$(mktemp)"
+
 _log() { printf '[%s] %s\n' "$(date -u +%H:%M:%S)" "$*"; }
 _stage() { STAGE="$1"; _log "STAGE=$STAGE"; }
-_fail() {
-  _log "FAILED stage=$STAGE cmd=$1 exit=${2:-?}"
-  docker logs pg-test 2>&1 | tail -30 || true
-  docker logs worker-test 2>&1 | tail -30 || true
-  exit "${2:-1}"
+
+# Fail with an explicit message and a numeric exit code. The first argument
+# is a human-readable operation description; the second is the numeric exit
+# code (default 1). Never lets a message string masquerade as an exit code.
+fail() {
+  local message="$1"
+  local code="${2:-1}"
+  case "$code" in
+    ''|*[!0-9]*) code=1 ;;
+  esac
+  _log "FAILED stage=$STAGE cmd=$message exit=$code"
+  _capture_diagnostics
+  exit "$code"
 }
+
+# ERR trap safety net: $? is always numeric here.
+handle_err() {
+  local code="$?"
+  _log "FAILED stage=$STAGE exit=$code (uncaught command failure)"
+  _capture_diagnostics
+  exit "$code"
+}
+trap handle_err ERR
+
+_capture_diagnostics() {
+  _log "--- container diagnostics (stage=$STAGE, network=$NETWORK_MODE) ---"
+  docker logs "$PG_CONTAINER" >"$PG_LOG" 2>&1 || true
+  _log "pg-test logs:"; tail -30 "$PG_LOG" || true
+  docker logs "$WORKER_CONTAINER" >"$WORKER_LOG" 2>&1 || true
+  _log "worker-test logs:"; tail -30 "$WORKER_LOG" || true
+  docker ps -a --filter "name=$PG_CONTAINER" --filter "name=$WORKER_CONTAINER" >/dev/null 2>&1 || true
+}
+
+_cleanup_containers() {
+  docker rm -f "$WORKER_CONTAINER" >/dev/null 2>&1 || true
+  docker rm -f "$PG_CONTAINER" >/dev/null 2>&1 || true
+}
+
 cleanup() {
-  docker rm -f worker-test >/dev/null 2>&1 || true
-  docker rm -f pg-test >/dev/null 2>&1 || true
+  _stage "cleanup"
+  _cleanup_containers
+  rm -f "$MIGRATE_LOG" "$UID_LOG" "$MON_LOG" "$PG_LOG" "$WORKER_LOG" /tmp/pgisready.out /tmp/dbcheck.out 2>/dev/null || true
 }
 trap cleanup EXIT
-trap 'fail $?' ERR
-fail() { _log "ERR exit=$1 stage=$STAGE"; docker logs pg-test 2>&1 | tail -20 || true; docker logs worker-test 2>&1 | tail -20 || true; exit "${1:-1}"; }
 
+###############################################################################
+# 1. Script start
+###############################################################################
 _stage "script_start"
-docker info >/dev/null 2>&1 || fail "docker info"
+_log "image=$IMAGE port=$PORT dbci=$DBCI network=$NETWORK_MODE"
+
+###############################################################################
+# 2. Environment/configuration validation
+###############################################################################
+_stage "env_validation"
+# Required vars already expanded above via :?; re-affirm they are non-empty.
+: "${DBCI:?DBCI required}" "${DBPW:?DBPW required}" "${DBURL:?DBURL required}" "${SECRET_KEY:?SECRET_KEY required}"
+_log "env_validated"
+
+###############################################################################
+# 3. Docker availability
+###############################################################################
+_stage "docker_availability"
+docker info >/dev/null 2>&1 || fail "docker info" 1
 _log "docker_ok"
 
+###############################################################################
+# 4. Network creation (host network; no separate network to create)
+###############################################################################
+_stage "network_creation"
+_log "network=$NETWORK_MODE (Docker host network; no overlay network to create)"
+
+###############################################################################
+# 5. PostgreSQL container creation
+###############################################################################
 _stage "postgres_start"
-docker run -d --name pg-test --network host \
+_cleanup_containers
+docker run -d --name "$PG_CONTAINER" --network "$NETWORK_MODE" \
   -e POSTGRES_USER="$DBCI" -e POSTGRES_PASSWORD="$DBPW" -e POSTGRES_DB="$DBCI" \
-  postgres:16-alpine >/dev/null || fail "docker run pg-test"
+  postgres:16-alpine >/dev/null || fail "docker run $PG_CONTAINER" 1
+_log "postgres_container_created"
+
+###############################################################################
+# 6. PostgreSQL readiness check (bounded, deterministic, no bare sleep proof)
+#    Probe the always-present "postgres" database so the check does not race
+#    against the entrypoint creating the POSTGRES_DB ("$DBCI").
+###############################################################################
+_stage "postgres_readiness"
+pg_ready=0
 for i in $(seq 1 30); do
-  docker exec pg-test pg_isready -U "$DBCI" >/dev/null 2>&1 && break
+  if docker exec "$PG_CONTAINER" pg_isready -U "$DBCI" -d postgres >/tmp/pgisready.out 2>&1; then
+    pg_ready=1
+    _log "pg_isready_ok attempt=$i"
+    break
+  fi
+  _log "pg_isready_pending attempt=$i"
   sleep 1
 done
-docker exec pg-test pg_isready -U "$DBCI" >/dev/null 2>&1 || fail "pg readiness"
-_log "postgres_ready"
+if [ "$pg_ready" != "1" ]; then
+  _log "pg_isready last output:"; cat /tmp/pgisready.out 2>/dev/null || true
+  fail "pg readiness (pg_isready -U $DBCI -d postgres)" 1
+fi
+rm -f /tmp/pgisready.out
 
+###############################################################################
+# 7. Database connection test (intended database + user)
+#    Connect over TCP with PGPASSWORD so peer authentication (root OS user in
+#    the container) does not block user "$DBCI". Confirms the "$DBCI" database
+#    exists and is reachable (handles entrypoint CREATE DATABASE race).
+###############################################################################
+_stage "database_connection"
+db_ok=0
+for i in $(seq 1 15); do
+  if PGPASSWORD="$DBPW" docker exec "$PG_CONTAINER" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT 1" >/tmp/dbcheck.out 2>&1; then
+    db_ok=1
+    _log "db_connect_ok database=$DBCI user=$DBCI attempt=$i"
+    break
+  fi
+  _log "db_connect_pending attempt=$i"
+  sleep 1
+done
+if [ "$db_ok" != "1" ]; then
+  _log "db check last output:"; cat /tmp/dbcheck.out 2>/dev/null || true
+  fail "database connection (psql -h 127.0.0.1 -U $DBCI -d $DBCI)" 1
+fi
+rm -f /tmp/dbcheck.out
+
+###############################################################################
+# 8. Alembic migration
+###############################################################################
 _stage "migrations"
-docker run --rm --network host \
+docker run --rm --network "$NETWORK_MODE" \
   -e DATABASE_URL="$DBURL" -e SECRET_KEY="$SECRET_KEY" \
-  "$IMAGE" alembic upgrade head >/tmp/migrate.log 2>&1 || { _log "migration log:"; tail -20 /tmp/migrate.log; fail "alembic"; }
+  "$IMAGE" alembic upgrade head >"$MIGRATE_LOG" 2>&1 || { _log "migration log:"; cat "$MIGRATE_LOG"; fail "alembic upgrade head" 1; }
 _log "migrations_done"
 
+###############################################################################
+# 9. Test HTTP server startup (runs on the runner, reachable via host network)
+###############################################################################
 _stage "slow_server"
 python3 - "$PORT" <<'PY' &
-import socket, time, sys, os
+import socket, sys, time
 port = int(sys.argv[1])
 s = socket.socket(); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 s.bind(("127.0.0.1", port)); s.listen(1)
 open("/tmp/server_hit","w").write("1")
 conn, _ = s.accept()
+open("/tmp/worker_check_started","w").write("1")
 conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
 time.sleep(30)
 conn.close(); s.close()
@@ -67,48 +187,92 @@ PY
 SERVER_PID=$!
 trap 'kill $SERVER_PID 2>/dev/null || true; cleanup' EXIT
 sleep 1
-_log "slow_server_started"
+_log "slow_server_started port=$PORT"
 
-_stage "monitor_insert"
-docker exec pg-test psql -U "$DBCI" -d "$DBCI" -q -c \
-  "INSERT INTO users (email,hashed_password,is_active,created_at,updated_at) VALUES ('ci@x.com','x',true,now(),now()) RETURNING id;" >/tmp/uid.txt 2>&1 || { _log "psql log:"; tail -20 /tmp/uid.txt; fail "insert user"; }
-UID=$(cat /tmp/uid.txt | tr -d '[:space:]')
-docker exec pg-test psql -U "$DBCI" -d "$DBCI" -c \
-  "INSERT INTO monitors (user_id,name,url,monitor_type,http_method,expected_status_code,interval_seconds,timeout_seconds,failure_threshold,current_status,next_check_at,enabled,created_at,updated_at)
-   VALUES ($UID,'ci','http://127.0.0.1:$PORT/health','website','GET',200,60,5,3,'unknown',now() - interval '1 minute',true,now(),now());" >/tmp/mon.log 2>&1 || { _log "monitor log:"; tail -20 /tmp/mon.log; fail "insert monitor"; }
-_log "monitor_inserted uid=$UID"
-
+###############################################################################
+# 10. Worker container creation
+###############################################################################
 _stage "worker_start"
-docker run -d --name worker-test --network host \
+_cleanup_containers
+docker run -d --name "$WORKER_CONTAINER" --network "$NETWORK_MODE" \
   -e DATABASE_URL="$DBURL" -e SECRET_KEY="$SECRET_KEY" \
   -e MONITORING_INTERVAL_SECONDS=1 -e SSRF_ALLOW_LOOPBACK=true \
   -e ALLOWED_PORTS="80,443,$PORT" \
-  "$IMAGE" python app/workers/monitor_worker.py >/dev/null || fail "docker run worker"
+  "$IMAGE" python app/workers/monitor_worker.py >/dev/null || fail "docker run $WORKER_CONTAINER" 1
 _log "worker_container_started"
 
+###############################################################################
+# 11. Worker readiness
+###############################################################################
 _stage "worker_ready"
-if ! docker inspect -f '{{.State.Running}}' worker-test | grep -q true; then
-  _log "worker logs:"; docker logs worker-test 2>&1 | tail -40; fail "worker not running"
+if ! docker inspect -f '{{.State.Running}}' "$WORKER_CONTAINER" 2>/dev/null | grep -q true; then
+  _log "worker logs:"; docker logs "$WORKER_CONTAINER" 2>&1 | tail -40 || true
+  fail "worker not running" 1
 fi
 for i in $(seq 1 40); do
   [ -f /tmp/server_hit ] && break
   sleep 1
 done
-[ -f /tmp/server_hit ] || { _log "worker logs:"; docker logs worker-test 2>&1 | tail -40; fail "worker never started check"; }
-_log "worker_check_started"
+if [ ! -f /tmp/server_hit ]; then
+  _log "worker logs:"; docker logs "$WORKER_CONTAINER" 2>&1 | tail -40 || true
+  fail "worker never started check" 1
+fi
+_log "worker_ready_server_up"
 
+###############################################################################
+# 12. Due monitor insertion
+###############################################################################
+_stage "monitor_insert"
+docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -q -c \
+  "INSERT INTO users (email,hashed_password,is_active,created_at,updated_at) VALUES ('ci@x.com','x',true,now(),now()) RETURNING id;" >"$UID_LOG" 2>&1 || { _log "psql log:"; cat "$UID_LOG"; fail "insert user" 1; }
+UID=$(tr -d '[:space:]' < "$UID_LOG")
+docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -c \
+  "INSERT INTO monitors (user_id,name,url,monitor_type,http_method,expected_status_code,interval_seconds,timeout_seconds,failure_threshold,current_status,next_check_at,enabled,created_at,updated_at)
+   VALUES ($UID,'ci','http://127.0.0.1:$PORT/health','website','GET',200,60,5,3,'unknown',now() - interval '1 minute',true,now(),now());" >"$MON_LOG" 2>&1 || { _log "monitor log:"; cat "$MON_LOG"; fail "insert monitor" 1; }
+_log "monitor_inserted uid=$UID"
+
+###############################################################################
+# 13. Worker check-start confirmation (worker actually began executing a check)
+###############################################################################
+_stage "worker_check_started"
+for i in $(seq 1 40); do
+  [ -f /tmp/worker_check_started ] && break
+  sleep 1
+done
+if [ ! -f /tmp/worker_check_started ]; then
+  _log "worker logs:"; docker logs "$WORKER_CONTAINER" 2>&1 | tail -40 || true
+  fail "worker never began monitor check" 1
+fi
+_log "worker_check_started uid=$UID"
+
+###############################################################################
+# 14. Docker stop request
+###############################################################################
 _stage "docker_stop"
 START=$(date +%s)
-docker stop -t 35 worker-test >/dev/null || fail "docker stop"
+docker stop -t 35 "$WORKER_CONTAINER" >/dev/null || fail "docker stop" 1
 END=$(date +%s)
-CODE=$(docker inspect -f '{{.State.ExitCode}}' worker-test)
+CODE=$(docker inspect -f '{{.State.ExitCode}}' "$WORKER_CONTAINER")
 _log "STOP_SECONDS=$((END-START)) EXIT_CODE=$CODE"
 
+###############################################################################
+# 15. Worker exit and status inspection (already captured above)
+###############################################################################
+_stage "worker_exit"
+_log "worker_exit code=$CODE"
+
+###############################################################################
+# 16. Database assertions
+###############################################################################
 _stage "assertions"
-RESULTS=$(docker exec pg-test psql -U "$DBCI" -d "$DBCI" -tAc "SELECT count(*) FROM check_results;")
-CLAIMED=$(docker exec pg-test psql -U "$DBCI" -d "$DBCI" -tAc "SELECT claimed_by FROM monitors;")
+RESULTS=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT count(*) FROM check_results;")
+CLAIMED=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT claimed_by FROM monitors;")
 _log "RESULTS=$RESULTS CLAIMED_BY=$CLAIMED"
-[ "$CODE" = "0" ] || fail "exit code $CODE"
-[ "$RESULTS" = "1" ] || fail "results=$RESULTS"
-[ -z "$CLAIMED" ] || fail "lease not released: $CLAIMED"
+[ "$CODE" = "0" ] || fail "worker exit code $CODE (expected 0)" 1
+[ "$RESULTS" = "1" ] || fail "check_results=$RESULTS (expected 1)" 1
+[ -z "$CLAIMED" ] || fail "lease not released: $CLAIMED" 1
 _log "PASS container_shutdown"
+
+###############################################################################
+# 17. Cleanup (runs via EXIT trap on success and failure)
+###############################################################################
