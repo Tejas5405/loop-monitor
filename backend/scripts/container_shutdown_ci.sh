@@ -288,21 +288,6 @@ fi
 _log "worker_ready_server_up"
 
 ###############################################################################
-# Diagnostic: run claim_due_monitors from inside the running worker container
-# (docker exec), to confirm the claim works from the worker's own runtime.
-###############################################################################
-WORKER_CLAIM=$(docker exec "$WORKER_CONTAINER" python -c "
-from app.core.database import engine
-from app.services.monitor import claim_due_monitors
-from sqlmodel import Session
-from datetime import UTC, datetime
-with Session(engine) as s:
-    due = claim_due_monitors(s, limit=5, now=datetime.now(UTC), lease_seconds=30, worker_id='ci-exec', commit=True)
-    print(len(due), ','.join(str(m.id) for m in due) or 'none')
-" 2>&1) || true
-_log "worker exec claim_due_monitors: $WORKER_CLAIM"
-
-###############################################################################
 # 15. Worker check-start confirmation (worker actually began executing a check)
 ###############################################################################
 _stage "worker_check_started"
