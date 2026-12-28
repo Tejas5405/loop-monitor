@@ -288,27 +288,6 @@ fi
 _log "worker_ready_server_up"
 
 ###############################################################################
-# Diagnostic: run claim_due_monitors inside an asyncio event loop from within
-# the worker container, mimicking _tick()'s context. Determines whether the
-# asyncio event loop itself prevents the claim from returning rows.
-###############################################################################
-ASYNC_CLAIM=$(docker exec "$WORKER_CONTAINER" python -c "
-import asyncio
-from app.core.database import engine
-from app.services.monitor import claim_due_monitors
-from sqlmodel import Session
-from datetime import UTC, datetime
-
-async def main():
-    with Session(engine) as s:
-        due = claim_due_monitors(s, limit=5, now=datetime.now(UTC), lease_seconds=30, worker_id='async-test', commit=True)
-        print(len(due), ','.join(str(m.id) for m in due) or 'none')
-
-asyncio.run(main())
-" 2>&1) || true
-_log "asyncio claim_due_monitors: $ASYNC_CLAIM"
-
-###############################################################################
 # 15. Worker check-start confirmation (worker actually began executing a check)
 ###############################################################################
 _stage "worker_check_started"
