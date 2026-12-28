@@ -19,7 +19,7 @@ import traceback
 from datetime import UTC, datetime, timedelta
 
 from prometheus_client import start_http_server
-from sqlalchemy import func, or_, update
+from sqlalchemy import func, or_, text, update
 from sqlmodel import Session, select
 
 from app.core.config import settings
@@ -197,6 +197,9 @@ class MonitorWorker:
                 )
                 due_ids = [monitor.id for monitor in due]
             print(f"[worker DEBUG] _tick: claim_due_monitors returned {len(due_ids)} ids={due_ids}", flush=True)
+            with Session(engine) as session:
+                raw = session.execute(text("SELECT id FROM monitors WHERE enabled AND next_check_at <= now()")).all()
+            print(f"[worker DEBUG] _tick: raw SQL returned {len(raw)} ids={[r[0] for r in raw]}", flush=True)
 
             self._queued = self._count_due(now)
             worker_queued_monitors.set(self._queued)
