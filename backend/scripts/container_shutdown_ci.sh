@@ -2,7 +2,7 @@
 set -euo pipefail
 # Real-container worker shutdown test (CI only).
 IMAGE=loop-monitor-backend:ci
-PGPORT=55432
+PGPORT=5432
 PORT=18123
 DBCI="${DBCI:?}"
 DBPW="${DBPW:?}"

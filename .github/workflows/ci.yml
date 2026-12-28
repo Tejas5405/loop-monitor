@@ -207,7 +207,7 @@ jobs:
         env:
           DBCI: ci
           DBPW: ci_ci_password
-          DBURL: postgresql://ci:ci_ci_password@127.0.0.1:55432/ci
+          DBURL: postgresql://ci:ci_ci_password@127.0.0.1:5432/ci
         run: bash backend/scripts/container_shutdown_ci.sh
       - name: Upload worker logs
         if: always()
