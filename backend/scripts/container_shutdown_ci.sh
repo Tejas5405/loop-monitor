@@ -222,7 +222,7 @@ _log "worker_ready_server_up"
 # 12. Due monitor insertion
 ###############################################################################
 _stage "monitor_insert"
-docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -q -c \
+docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tA -c \
   "INSERT INTO users (email,hashed_password,is_active,created_at,updated_at) VALUES ('ci@x.com','x',true,now(),now()) RETURNING id;" >"$UID_LOG" 2>&1 || { _log "psql log:"; cat "$UID_LOG"; fail "insert user" 1; }
 USER_ID=$(tr -d '[:space:]' < "$UID_LOG")
 docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -c \
