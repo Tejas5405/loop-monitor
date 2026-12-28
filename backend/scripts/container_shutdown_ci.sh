@@ -59,9 +59,9 @@ trap handle_err ERR
 _capture_diagnostics() {
   _log "--- container diagnostics (stage=$STAGE, network=$NETWORK_MODE) ---"
   docker logs "$PG_CONTAINER" >"$PG_LOG" 2>&1 || true
-  _log "pg-test logs:"; tail -30 "$PG_LOG" || true
+  _log "pg-test logs:"; tail -100 "$PG_LOG" || true
   docker logs "$WORKER_CONTAINER" >"$WORKER_LOG" 2>&1 || true
-  _log "worker-test logs:"; tail -30 "$WORKER_LOG" || true
+  _log "worker-test logs:"; tail -100 "$WORKER_LOG" || true
   docker ps -a --filter "name=$PG_CONTAINER" --filter "name=$WORKER_CONTAINER" >/dev/null 2>&1 || true
 }
 
