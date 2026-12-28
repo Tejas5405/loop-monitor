@@ -186,12 +186,6 @@ class MonitorWorker:
                 return
 
             now = datetime.now(UTC)
-            print(f"[worker DEBUG] _tick: claim now={now.isoformat()} avail={available}", flush=True)
-            from sqlalchemy import text as _text
-            _sql = "SELECT id, claimed_by, lease_expires_at, next_check_at, enabled FROM monitors WHERE id = 1"
-            with Session(engine) as _s:
-                _raw = _s.execute(_text(_sql)).all()
-            print(f"[worker DEBUG] _tick: raw row id1={_raw}", flush=True)
             with Session(engine) as session:
                 due = monitor_service.claim_due_monitors(
                     session,
@@ -202,7 +196,6 @@ class MonitorWorker:
                     commit=True,
                 )
                 due_ids = [monitor.id for monitor in due]
-            print(f"[worker DEBUG] _tick: claim returned {len(due_ids)} ids={due_ids}", flush=True)
 
             self._queued = self._count_due(now)
             worker_queued_monitors.set(self._queued)
@@ -255,7 +248,8 @@ class MonitorWorker:
                     return
                 session.commit()
 
-                result = self._checker.check(
+                result = await asyncio.to_thread(
+                    self._checker.check,
                     monitor.url,
                     method=monitor.http_method,
                     expected_status_code=monitor.expected_status_code,

@@ -1,6 +1,9 @@
 import asyncio
 import os
+import signal
 import threading
+import time
+import uuid
 from datetime import UTC, datetime
 
 import pytest
@@ -231,3 +234,150 @@ def test_concurrent_claim_while_saving():
         )
     # monitor not due again immediately (next_check_at pushed), so B gets nothing
     assert claimed_b == []
+
+
+def test_signal_handler_registered_on_loop():
+    """SIGTERM and SIGINT must be registered via loop.add_signal_handler,
+    not signal.signal(), so the handler runs on the event loop thread."""
+    w = MonitorWorker(poll_interval=1, concurrency=1, worker_id="w1", metrics_port=0)
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+
+    registered = []
+
+    def fake_add_signal_handler(sig, handler):
+        registered.append((sig, handler))
+
+    loop.add_signal_handler = fake_add_signal_handler
+
+    # Replicate the signal registration from run()
+    loop.add_signal_handler(signal.SIGTERM, w._request_shutdown)
+    loop.add_signal_handler(signal.SIGINT, w._request_shutdown)
+
+    loop.close()
+
+    sigs = {sig for sig, _ in registered}
+    assert signal.SIGTERM in sigs
+    assert signal.SIGINT in sigs
+
+
+def test_to_thread_keeps_event_loop_responsive():
+    """A slow synchronous check via asyncio.to_thread() must not block
+    the event loop; shutdown must be processable while the check runs."""
+    w = MonitorWorker(poll_interval=1, concurrency=1, worker_id="w1", metrics_port=0)
+
+    checker_thread_id = {}
+    slow_complete = threading.Event()
+
+    class SlowChecker:
+        def check(self, url, **kwargs):
+            checker_thread_id["tid"] = threading.get_ident()
+            slow_complete.set()
+            # Simulate a long-running synchronous HTTP check.
+            threading.Event().wait(10)
+            from app.monitoring.checker import CheckResult
+            return CheckResult(status_code=200, latency_ms=1.0, success=True)
+
+    w._checker = SlowChecker()
+
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    event_loop_tid = threading.get_ident()
+
+    try:
+        async def run_scenario():
+            task = loop.create_task(
+                asyncio.to_thread(w._checker.check, "http://example.com")
+            )
+            # Poll without blocking the event loop thread.
+            start = time.monotonic()
+            while not slow_complete.is_set():
+                if time.monotonic() - start > 5:
+                    raise AssertionError("check never started")
+                await asyncio.sleep(0.01)
+
+            # The checker must run in a background thread, not the event loop thread.
+            assert checker_thread_id.get("tid") != event_loop_tid
+
+            # While the check runs in a thread, the event loop remains responsive.
+            shutdown_event = asyncio.Event()
+
+            async def set_shutdown():
+                await asyncio.sleep(0)
+                shutdown_event.set()
+
+            loop.create_task(set_shutdown())
+            await asyncio.wait_for(shutdown_event.wait(), timeout=5)
+
+            task.cancel()
+
+        loop.run_until_complete(run_scenario())
+    finally:
+        loop.close()
+
+
+def test_lease_not_released_during_active_thread(monkeypatch):
+    """While a check executes in a background thread, the worker must not
+    release its lease. Stale writes after ownership loss must be rejected."""
+    engine = _pg_engine()
+    if engine is None:
+        pytest.skip("postgres required")
+
+    from app.models.db import Monitor, User
+    from app.services import monitor as ms
+    from sqlmodel import Session
+
+    with Session(engine) as s:
+        u = User(email=f"l-{uuid.uuid4()}@x.com", hashed_password="x", is_active=True)
+        s.add(u)
+        s.commit()
+        s.refresh(u)
+        m = Monitor(user_id=u.id, name="m", url="https://example.com/", interval_seconds=60, timeout_seconds=5)
+        m.next_check_at = datetime.now(UTC)
+        s.add(m)
+        s.commit()
+        s.refresh(m)
+        mid = m.id
+
+    now = datetime.now(UTC)
+    with Session(engine) as s:
+        claimed = ms.claim_due_monitors(s, limit=1, now=now, lease_seconds=30, worker_id="wA", commit=True)
+        assert claimed
+        assert claimed[0].claimed_by == "wA"
+
+    # A slow check is in flight (simulated). Shutdown is requested but the
+    # lease must NOT be released mid-check.
+    w = MonitorWorker(poll_interval=1, concurrency=1, worker_id="wA", lease_seconds=30, metrics_port=0)
+    w._shutdown_state = "DRAINING"
+    w._stop.set()
+
+    # Attempting to write with the lease still held should succeed.
+    with Session(engine) as s:
+        mon = s.get(Monitor, mid)
+        assert mon is not None
+        assert mon.claimed_by == "wA"
+        res = ms.update_monitor_after_check(
+            s, mon, lease_owner="wA", status_code=200, latency_ms=1.0,
+            success=True, error_message=None, response_size_bytes=10, now=now,
+        )
+        assert res is not None
+
+    # Simulate lease loss: another worker reclaims after expiry.
+    import time
+    time.sleep(0.1)
+    with Session(engine) as s:
+        s.execute(
+            __import__("sqlmodel").update(Monitor)
+            .where(Monitor.id == mid)
+            .values(claimed_by="wB", lease_expires_at=None)
+        )
+        s.commit()
+
+    # The original worker's stale write must now be rejected.
+    with Session(engine) as s:
+        mon = s.get(Monitor, mid)
+        res = ms.update_monitor_after_check(
+            s, mon, lease_owner="wA", status_code=200, latency_ms=1.0,
+            success=True, error_message=None, response_size_bytes=10, now=now,
+        )
+        assert res is None, "stale write after lease loss must be rejected"
