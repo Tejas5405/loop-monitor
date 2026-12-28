@@ -175,7 +175,6 @@ resource "aws_ecs_task_definition" "worker" {
       image     = "${aws_ecr_repository.loop.repository_url}:${var.container_image_tag}"
       essential = true
       command   = ["python", "app/workers/monitor_worker.py"]
-      stop_timeout = 40
       portMappings = [
         { containerPort = 9101, protocol = "tcp" }
       ]
