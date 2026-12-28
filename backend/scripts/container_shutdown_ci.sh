@@ -239,22 +239,23 @@ with Session(e) as s:
 _log "python sqlalchemy claimable: $PY_CLAIM"
 
 ###############################################################################
-# Diagnostic: run the exact claim_due_monitors function (including
-# with_for_update skip_locked) from the backend image, using the same engine
-# the worker uses. Isolates whether the claim function itself returns empty.
+# Diagnostic: print the settings the worker actually sees (DATABASE_URL,
+# monitoring_interval_seconds, monitoring_concurrency, ssrf_allow_loopback)
+# to confirm env vars are honored by pydantic-settings.
 ###############################################################################
-CLAIM_FUNC=$(docker run --rm --network "$NETWORK_MODE" \
+WORKER_SETTINGS=$(docker run --rm --network "$NETWORK_MODE" \
   -e DATABASE_URL="$DBURL" -e SECRET_KEY="$SECRET_KEY" \
+  -e MONITORING_INTERVAL_SECONDS=1 -e SSRF_ALLOW_LOOPBACK=true \
+  -e ALLOWED_PORTS="80,443,$PORT" \
   "$IMAGE" python -c "
-from app.core.database import engine
-from app.services.monitor import claim_due_monitors
-from sqlmodel import Session
-from datetime import UTC, datetime
-with Session(engine) as s:
-    due = claim_due_monitors(s, limit=5, now=datetime.now(UTC), lease_seconds=30, worker_id='ci-diag', commit=True)
-    print(len(due), ','.join(str(m.id) for m in due) or 'none')
+from app.core.config import settings
+print(f'database_url={settings.database_url}')
+print(f'monitoring_interval_seconds={settings.monitoring_interval_seconds}')
+print(f'monitoring_concurrency={settings.monitoring_concurrency}')
+print(f'ssrf_allow_loopback={settings.ssrf_allow_loopback}')
+print(f'allowed_ports={settings.allowed_ports}')
 " 2>&1) || true
-_log "claim_due_monitors result: $CLAIM_FUNC"
+_log "worker settings: $WORKER_SETTINGS"
 
 ###############################################################################
 # 13. Worker container creation (started after the monitor is inserted so the
