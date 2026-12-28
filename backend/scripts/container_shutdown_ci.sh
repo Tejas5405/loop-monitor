@@ -239,6 +239,24 @@ with Session(e) as s:
 _log "python sqlalchemy claimable: $PY_CLAIM"
 
 ###############################################################################
+# Diagnostic: run the exact claim_due_monitors function (including
+# with_for_update skip_locked) from the backend image, using the same engine
+# the worker uses. Isolates whether the claim function itself returns empty.
+###############################################################################
+CLAIM_FUNC=$(docker run --rm --network "$NETWORK_MODE" \
+  -e DATABASE_URL="$DBURL" -e SECRET_KEY="$SECRET_KEY" \
+  "$IMAGE" python -c "
+from app.core.database import engine
+from app.services.monitor import claim_due_monitors
+from sqlmodel import Session
+from datetime import UTC, datetime
+with Session(engine) as s:
+    due = claim_due_monitors(s, limit=5, now=datetime.now(UTC), lease_seconds=30, worker_id='ci-diag', commit=True)
+    print(len(due), ','.join(str(m.id) for m in due) or 'none')
+" 2>&1) || true
+_log "claim_due_monitors result: $CLAIM_FUNC"
+
+###############################################################################
 # 13. Worker container creation (started after the monitor is inserted so the
 #     worker's first tick claims the due monitor immediately).
 ###############################################################################
