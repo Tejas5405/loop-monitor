@@ -224,11 +224,11 @@ _log "worker_ready_server_up"
 _stage "monitor_insert"
 docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -q -c \
   "INSERT INTO users (email,hashed_password,is_active,created_at,updated_at) VALUES ('ci@x.com','x',true,now(),now()) RETURNING id;" >"$UID_LOG" 2>&1 || { _log "psql log:"; cat "$UID_LOG"; fail "insert user" 1; }
-UID=$(tr -d '[:space:]' < "$UID_LOG")
+USER_ID=$(tr -d '[:space:]' < "$UID_LOG")
 docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -c \
   "INSERT INTO monitors (user_id,name,url,monitor_type,http_method,expected_status_code,interval_seconds,timeout_seconds,failure_threshold,current_status,next_check_at,enabled,created_at,updated_at)
-   VALUES ($UID,'ci','http://127.0.0.1:$PORT/health','website','GET',200,60,5,3,'unknown',now() - interval '1 minute',true,now(),now());" >"$MON_LOG" 2>&1 || { _log "monitor log:"; cat "$MON_LOG"; fail "insert monitor" 1; }
-_log "monitor_inserted uid=$UID"
+   VALUES ($USER_ID,'ci','http://127.0.0.1:$PORT/health','website','GET',200,60,5,3,'unknown',now() - interval '1 minute',true,now(),now());" >"$MON_LOG" 2>&1 || { _log "monitor log:"; cat "$MON_LOG"; fail "insert monitor" 1; }
+_log "monitor_inserted uid=$USER_ID"
 
 ###############################################################################
 # 13. Worker check-start confirmation (worker actually began executing a check)
