@@ -243,6 +243,28 @@ CLAIM_STATE=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0
 _log "raw sql claimable: $CLAIM_STATE"
 
 ###############################################################################
+# Diagnostic: run the claim-equivalent SQLAlchemy query from the backend
+# image itself, using the same DATABASE_URL the worker uses. Isolates whether
+# the Python worker sees the due monitor.
+###############################################################################
+PY_CLAIM=$(docker run --rm --network "$NETWORK_MODE" \
+  -e DATABASE_URL="$DBURL" -e SECRET_KEY="$SECRET_KEY" \
+  "$IMAGE" python -c "
+from sqlmodel import create_engine, Session, select
+from app.core.config import settings
+from app.models.db import Monitor
+from datetime import UTC, datetime
+e = create_engine(settings.database_url)
+with Session(e) as s:
+    rows = s.exec(select(Monitor.id).where(
+        Monitor.enabled.is_(True),
+        Monitor.next_check_at <= datetime.now(UTC),
+    )).all()
+    print(','.join(str(r) for r in rows) or 'none')
+" 2>&1) || true
+_log "python sqlalchemy claimable: $PY_CLAIM"
+
+###############################################################################
 # 13. Worker check-start confirmation (worker actually began executing a check)
 ###############################################################################
 _stage "worker_check_started"
