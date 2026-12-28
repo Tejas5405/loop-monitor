@@ -1,6 +1,5 @@
 import asyncio
 import os
-import signal
 import threading
 from datetime import UTC, datetime
 
@@ -11,9 +10,9 @@ from app.workers.monitor_worker import MonitorWorker
 
 def test_signal_handling_idempotent():
     w = MonitorWorker(poll_interval=1, concurrency=1, worker_id="w1", metrics_port=0)
-    w._handle_signal(signal.SIGTERM, None)
+    w._request_shutdown()
     assert w._shutdown_state == "STOP_REQUESTED"
-    w._handle_signal(signal.SIGTERM, None)
+    w._request_shutdown()
     assert w._shutdown_state == "STOP_REQUESTED"
 
 
