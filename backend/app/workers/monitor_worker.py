@@ -185,7 +185,7 @@ class MonitorWorker:
                 return
 
             now = datetime.now(UTC)
-            print(f"[worker DEBUG] _tick: claim now={now.isoformat()} wid={self.worker_id} avail={available}", flush=True)
+            print(f"[worker DEBUG] _tick: claim now={now.isoformat()} avail={available}", flush=True)
             with Session(engine) as session:
                 due = monitor_service.claim_due_monitors(
                     session,
