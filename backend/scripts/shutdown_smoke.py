@@ -2,8 +2,12 @@ import os, subprocess, threading, time, socket, sys, signal, faulthandler
 from datetime import UTC, datetime, timedelta
 
 PORT = 8123
-DB_URL = "postgresql+psycopg2://loop_b9:loop_b9@127.0.0.1:5439/loop_b9"
-SECRET = "ci-test-secret-key-minimum-thirty-two-chars-long"
+DB_URL = os.environ.get("SHUTDOWN_DB_URL")
+if not DB_URL:
+    raise SystemExit("SHUTDOWN_DB_URL not set")
+SECRET = os.environ.get("SHUTDOWN_SECRET_KEY")
+if not SECRET:
+    raise SystemExit("SHUTDOWN_SECRET_KEY not set")
 
 # migrations
 env = dict(os.environ)
@@ -33,7 +37,7 @@ print('SERVER_STARTED', flush=True)
 
 # insert monitor
 import psycopg2
-conn = psycopg2.connect("postgresql://loop_b9:loop_b9@127.0.0.1:5439/loop_b9")
+conn = psycopg2.connect(DB_URL.replace("+psycopg2", "").replace("postgresql+", "postgresql", 1))
 cur = conn.cursor()
 cur.execute("TRUNCATE monitors, users, check_results, incidents, notifications, worker_heartbeats, deployments CASCADE;")
 cur.execute("INSERT INTO users (email, hashed_password, is_active, created_at, updated_at) VALUES ('smoke@x.com','x',true,now(),now()) RETURNING id;")
@@ -44,7 +48,9 @@ conn.commit(); conn.close()
 
 # start worker
 print('WORKER_STARTING', flush=True)
-proc = subprocess.Popen(["python3", "-m", "app.workers.monitor_worker"], cwd=".", env=env, stdout=open("/tmp/worker.log","w"), stderr=subprocess.STDOUT)
+import tempfile
+_TD = tempfile.TemporaryDirectory()
+proc = subprocess.Popen(["python3", "-m", "app.workers.monitor_worker"], cwd=".", env=env, stdout=open(os.path.join(_TD.name,"worker.log"),"w"), stderr=subprocess.STDOUT)
 # wait for request received
 assert received.wait(timeout=15), "server never received request"
 time.sleep(0.5)
@@ -55,7 +61,7 @@ except subprocess.TimeoutExpired:
     proc.kill(); print("TIMEOUT"); sys.exit(1)
 
 # assertions
-conn = psycopg2.connect("postgresql://loop_b9:loop_b9@127.0.0.1:5439/loop_b9")
+conn = psycopg2.connect(DB_URL.replace("+psycopg2", "").replace("postgresql+", "postgresql", 1))
 cur = conn.cursor()
 cur.execute("SELECT count(*) FROM check_results;")
 n = cur.fetchone()[0]
@@ -73,11 +79,11 @@ def run_scenario(num):
     received.clear()
     subprocess.run(["pkill", "-f", "monitor_worker"], capture_output=True)
     subprocess.run(["pkill", "-f", "shutdown_smoke"], capture_output=True)
-    subprocess.run(["psql", "-h", "127.0.0.1", "-p", "5439", "-U", "postgres", "-d", "loop_b9", "-c",
+    subprocess.run(["psql", "-h", "127.0.0.1", "-p", "5439", "-U", "postgres", "-d", DB_URL.split("/")[-1].split("?")[0], "-c",
                     "TRUNCATE monitors, users, check_results, incidents, notifications, worker_heartbeats, deployments CASCADE;"],
                    capture_output=True)
     # reset with env
-    subprocess.run(["psql", "-h", "127.0.0.1", "-p", "5439", "-U", "postgres", "-d", "loop_b9", "-c",
+    subprocess.run(["psql", "-h", "127.0.0.1", "-p", "5439", "-U", "postgres", "-d", DB_URL.split("/")[-1].split("?")[0], "-c",
                     "TRUNCATE monitors, users, check_results, incidents, notifications, worker_heartbeats, deployments CASCADE;"],
                    capture_output=True)
     print(f"DB_READY scenario{num}", flush=True)
@@ -86,7 +92,7 @@ def run_scenario(num):
     threading.Thread(target=server, daemon=True).start()
     print(f"SERVER_STARTED scenario{num}", flush=True)
     import psycopg2 as _p
-    conn = _p.connect("postgresql://loop_b9:loop_b9@127.0.0.1:5439/loop_b9")
+    conn = _p.connect(DB_URL.replace("+psycopg2","").replace("postgresql+","postgresql",1))
     cur = conn.cursor()
     cur.execute("INSERT INTO users (email, hashed_password, is_active, created_at, updated_at) VALUES ('smoke@x.com','x',true,now(),now()) RETURNING id;")
     uid = cur.fetchone()[0]
@@ -95,7 +101,9 @@ def run_scenario(num):
     conn.commit(); conn.close()
     print(f"MONITOR_INSERTED scenario{num}", flush=True)
     print("WORKER_STARTING scenario{num}", flush=True)
-    proc = subprocess.Popen(["python3", "-m", "app.workers.monitor_worker"], cwd=".", env=env, stdout=open("/tmp/worker.log","w"), stderr=subprocess.STDOUT)
+    import tempfile
+    _TD = tempfile.TemporaryDirectory()
+    proc = subprocess.Popen(["python3", "-m", "app.workers.monitor_worker"], cwd=".", env=env, stdout=open(os.path.join(_TD.name,"worker.log"),"w"), stderr=subprocess.STDOUT)
     assert received.wait(timeout=15), "server never received request"
     print(f"REQUEST_RECEIVED scenario{num}", flush=True)
     time.sleep(0.5)
@@ -112,7 +120,7 @@ def run_scenario(num):
     except subprocess.TimeoutExpired:
         proc.kill(); print("TIMEOUT scenario{num}"); sys.exit(1)
     print(f"WORKER_EXITED scenario{num} code={proc.returncode}", flush=True)
-    conn = psycopg2.connect("postgresql://loop_b9:loop_b9@127.0.0.1:5439/loop_b9")
+    conn = psycopg2.connect(DB_URL.replace("+psycopg2", "").replace("postgresql+", "postgresql", 1))
     cur = conn.cursor()
     if num == 3:
         cur.execute("SELECT count(*) FROM check_results;")
@@ -124,15 +132,15 @@ def run_scenario(num):
         assert row[0] is not None, "lease not held by killed worker"
         # second worker after lease expiry
         conn.close()
-        conn = psycopg2.connect("postgresql://loop_b9:loop_b9@127.0.0.1:5439/loop_b9")
+        conn = psycopg2.connect(DB_URL.replace("+psycopg2", "").replace("postgresql+", "postgresql", 1))
         cur = conn.cursor()
         cur.execute("UPDATE monitors SET lease_expires_at = now() - interval '1 minute' WHERE claimed_by IS NOT NULL;")
         conn.commit(); conn.close()
         print(f"LEASE_EXPIRED scenario3", flush=True)
-        p2 = subprocess.Popen(["python3", "-m", "app.workers.monitor_worker"], cwd=".", env=env, stdout=open("/tmp/worker2.log","w"), stderr=subprocess.STDOUT)
+        p2 = subprocess.Popen(["python3", "-m", "app.workers.monitor_worker"], cwd=".", env=env, stdout=open(os.path.join(_TD.name,"worker2.log"),"w"), stderr=subprocess.STDOUT)
         time.sleep(15)
         p2.kill()
-        conn = psycopg2.connect("postgresql://loop_b9:loop_b9@127.0.0.1:5439/loop_b9")
+        conn = psycopg2.connect(DB_URL.replace("+psycopg2", "").replace("postgresql+", "postgresql", 1))
         cur = conn.cursor()
         cur.execute("SELECT count(*) FROM check_results;")
         n2 = cur.fetchone()[0]
