@@ -231,6 +231,14 @@ docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 12
 _log "monitor_inserted uid=$USER_ID"
 
 ###############################################################################
+# Diagnostic: confirm the inserted monitor is visible and due in the DB the
+# worker queries (same DATABASE_URL / host network / 127.0.0.1:5432 / ci).
+###############################################################################
+MON_STATE=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tA -c \
+  "SELECT id, enabled, next_check_at, now() AS db_now, next_check_at <= now() AS due, claimed_by FROM monitors WHERE user_id=$USER_ID;" 2>&1) || true
+_log "monitor state: $MON_STATE"
+
+###############################################################################
 # 13. Worker check-start confirmation (worker actually began executing a check)
 ###############################################################################
 _stage "worker_check_started"
