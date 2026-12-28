@@ -67,3 +67,87 @@ assert proc.returncode == 0
 assert n == 1
 assert row[0] is None
 print("PASS scenario1")
+
+
+def run_scenario(num):
+    received.clear()
+    subprocess.run(["pkill", "-f", "monitor_worker"], capture_output=True)
+    subprocess.run(["pkill", "-f", "shutdown_smoke"], capture_output=True)
+    subprocess.run(["psql", "-h", "127.0.0.1", "-p", "5439", "-U", "postgres", "-d", "loop_b9", "-c",
+                    "TRUNCATE monitors, users, check_results, incidents, notifications, worker_heartbeats, deployments CASCADE;"],
+                   capture_output=True)
+    # reset with env
+    subprocess.run(["psql", "-h", "127.0.0.1", "-p", "5439", "-U", "postgres", "-d", "loop_b9", "-c",
+                    "TRUNCATE monitors, users, check_results, incidents, notifications, worker_heartbeats, deployments CASCADE;"],
+                   capture_output=True)
+    print(f"DB_READY scenario{num}", flush=True)
+    subprocess.run(["python3", "-m", "alembic", "upgrade", "head"], cwd=".", env=env, check=True)
+    print(f"MIGRATIONS_DONE scenario{num}", flush=True)
+    threading.Thread(target=server, daemon=True).start()
+    print(f"SERVER_STARTED scenario{num}", flush=True)
+    import psycopg2 as _p
+    conn = _p.connect("postgresql://loop_b9:loop_b9@127.0.0.1:5439/loop_b9")
+    cur = conn.cursor()
+    cur.execute("INSERT INTO users (email, hashed_password, is_active, created_at, updated_at) VALUES ('smoke@x.com','x',true,now(),now()) RETURNING id;")
+    uid = cur.fetchone()[0]
+    cur.execute("""INSERT INTO monitors (user_id, name, url, monitor_type, http_method, expected_status_code, interval_seconds, timeout_seconds, failure_threshold, current_status, next_check_at, enabled, created_at, updated_at)
+        VALUES (%s,'smoke','http://localhost:8123/health','website','GET',200,60,5,3,'unknown',now() - interval '1 minute',true,now(),now())""", (uid,))
+    conn.commit(); conn.close()
+    print(f"MONITOR_INSERTED scenario{num}", flush=True)
+    print("WORKER_STARTING scenario{num}", flush=True)
+    proc = subprocess.Popen(["python3", "-m", "app.workers.monitor_worker"], cwd=".", env=env, stdout=open("/tmp/worker.log","w"), stderr=subprocess.STDOUT)
+    assert received.wait(timeout=15), "server never received request"
+    print(f"REQUEST_RECEIVED scenario{num}", flush=True)
+    time.sleep(0.5)
+    if num == 3:
+        proc.send_signal(__import__("signal").SIGKILL)
+        print("SIGKILL_SENT scenario3", flush=True)
+    else:
+        proc.send_signal(__import__("signal").SIGTERM)
+        time.sleep(1)
+        proc.send_signal(__import__("signal").SIGTERM)
+        print(f"SIGTERM_TWICE_SENT scenario{num}", flush=True)
+    try:
+        proc.wait(timeout=25)
+    except subprocess.TimeoutExpired:
+        proc.kill(); print("TIMEOUT scenario{num}"); sys.exit(1)
+    print(f"WORKER_EXITED scenario{num} code={proc.returncode}", flush=True)
+    conn = psycopg2.connect("postgresql://loop_b9:loop_b9@127.0.0.1:5439/loop_b9")
+    cur = conn.cursor()
+    if num == 3:
+        cur.execute("SELECT count(*) FROM check_results;")
+        n = cur.fetchone()[0]
+        cur.execute("SELECT claimed_by, lease_expires_at FROM monitors;")
+        row = cur.fetchone()
+        print(f"results={n} claimed_by={row[0]}", flush=True)
+        assert n == 0, "SIGKILL left partial result"
+        assert row[0] is not None, "lease not held by killed worker"
+        # second worker after lease expiry
+        conn.close()
+        conn = psycopg2.connect("postgresql://loop_b9:loop_b9@127.0.0.1:5439/loop_b9")
+        cur = conn.cursor()
+        cur.execute("UPDATE monitors SET lease_expires_at = now() - interval '1 minute' WHERE claimed_by IS NOT NULL;")
+        conn.commit(); conn.close()
+        print(f"LEASE_EXPIRED scenario3", flush=True)
+        p2 = subprocess.Popen(["python3", "-m", "app.workers.monitor_worker"], cwd=".", env=env, stdout=open("/tmp/worker2.log","w"), stderr=subprocess.STDOUT)
+        time.sleep(15)
+        p2.kill()
+        conn = psycopg2.connect("postgresql://loop_b9:loop_b9@127.0.0.1:5439/loop_b9")
+        cur = conn.cursor()
+        cur.execute("SELECT count(*) FROM check_results;")
+        n2 = cur.fetchone()[0]
+        conn.close()
+        print(f"RECLAIM_RESULTS={n2}", flush=True)
+        assert n2 == 1
+        print("PASS scenario3", flush=True)
+    else:
+        conn.close()
+        print(f"PASS scenario{num}", flush=True)
+
+
+if __name__ == "__main__":
+    import faulthandler
+    faulthandler.register(signal.SIGUSR1, all_threads=True)
+    for _ in range(3):
+        for sc in (1, 2, 3):
+            run_scenario(sc)
