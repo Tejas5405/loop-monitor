@@ -201,7 +201,7 @@ docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 12
 USER_ID=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tA -c "SELECT id FROM users WHERE email='ci@x.com';") || fail "fetch user id" 1
 docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -c \
   "INSERT INTO monitors (user_id,name,url,monitor_type,http_method,expected_status_code,interval_seconds,timeout_seconds,failure_threshold,current_status,next_check_at,enabled,created_at,updated_at)
-   VALUES ($USER_ID,'ci','http://127.0.0.1:$PORT/health','website','GET',200,60,5,3,'unknown',now() - interval '1 minute',true,now(),now());" >"$MON_LOG" 2>&1 || { _log "monitor log:"; cat "$MON_LOG"; fail "insert monitor" 1; }
+   VALUES ($USER_ID,'ci','http://localhost:$PORT/health','website','GET',200,60,5,3,'unknown',now() - interval '1 minute',true,now(),now());" >"$MON_LOG" 2>&1 || { _log "monitor log:"; cat "$MON_LOG"; fail "insert monitor" 1; }
 _log "monitor_inserted uid=$USER_ID"
 
 ###############################################################################
