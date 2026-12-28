@@ -1,6 +1,8 @@
 """Checker behavior for HTTP method, expected status, and timeouts."""
 
 import socket
+import threading
+import time
 
 import httpx
 import respx
@@ -80,13 +82,12 @@ def test_checker_rejects_unsupported_method(monkeypatch):
     assert result.status_code is None
     assert "Unsupported HTTP method" in (result.error_message or "")
 
-import threading
-import time
 
 def test_total_timeout_slow_dns(monkeypatch):
     def slow_dns(host, port, *a, **k):
         time.sleep(5)
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
     monkeypatch.setattr(socket, "getaddrinfo", slow_dns)
     original = "https://example.com/health"
     checker = MonitorChecker(timeout_seconds=1)
@@ -122,10 +123,14 @@ def test_total_timeout_slow_drip_server(monkeypatch):
     t = threading.Thread(target=serve, daemon=True)
     t.start()
     original = f"http://example.com:{port}/health"
-    # bypass SSRF? example.com resolves to 127.0.0.1 which SSRF blocks. Use direct IP not allowed. Instead monkeypatch resolve_and_validate to return target.
+    # Test-only: local address, bypass app SSRF by pinning to 127.0.0.1.
     from app.core.ssrf import PinnedTarget
+
     def fake_resolve(url):
-        return PinnedTarget(scheme="http", hostname="example.com", port=port, url=f"http://127.0.0.1:{port}/health", ips=("127.0.0.1",))
+        return PinnedTarget(
+            scheme="http", hostname="example.com", port=port, url=f"http://127.0.0.1:{port}/health", ips=("127.0.0.1",)
+        )
+
     monkeypatch.setattr("app.monitoring.checker.resolve_and_validate", fake_resolve)
 
     checker = MonitorChecker(timeout_seconds=10)
@@ -142,13 +147,16 @@ def test_hung_dns_does_not_pile_up(monkeypatch):
     def slow_dns(host, port, *a, **k):
         time.sleep(10)
         return [(socket.AF_INET, socket.SOCK_STREAM, 6, "", ("93.184.216.34", port))]
+
     monkeypatch.setattr(socket, "getaddrinfo", slow_dns)
 
     checker = MonitorChecker(timeout_seconds=1)
     checker.total_timeout = 0.5
     results = []
+
     def run():
         results.append(checker.check("https://example.com/health"))
+
     threads = [threading.Thread(target=run) for _ in range(10)]
     start = time.monotonic()
     for th in threads:
