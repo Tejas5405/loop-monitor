@@ -3,6 +3,7 @@ import os
 import signal
 import threading
 import time
+import unittest.mock
 import uuid
 from datetime import UTC, datetime
 
@@ -237,24 +238,28 @@ def test_concurrent_claim_while_saving():
 
 
 def test_signal_handler_registered_on_loop():
-    """SIGTERM and SIGINT must be registered via loop.add_signal_handler,
-    not signal.signal(), so the handler runs on the event loop thread."""
+    """SIGTERM and SIGINT must be registered via signal.signal() so the
+    handler runs on the main thread and is reliably delivered even when
+    Python runs as PID 1 in a container."""
     w = MonitorWorker(poll_interval=1, concurrency=1, worker_id="w1", metrics_port=0)
-    loop = asyncio.new_event_loop()
-    asyncio.set_event_loop(loop)
 
     registered = []
 
-    def fake_add_signal_handler(sig, handler):
+    def fake_signal(sig, handler):
         registered.append((sig, handler))
 
-    loop.add_signal_handler = fake_add_signal_handler
+    with unittest.mock.patch("signal.signal", fake_signal):
+        # Replicate the signal registration from run()
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
 
-    # Replicate the signal registration from run()
-    loop.add_signal_handler(signal.SIGTERM, w._request_shutdown)
-    loop.add_signal_handler(signal.SIGINT, w._request_shutdown)
+        def handle_signal():
+            loop.call_soon_threadsafe(w._request_shutdown)
 
-    loop.close()
+        signal.signal(signal.SIGTERM, handle_signal)
+        signal.signal(signal.SIGINT, handle_signal)
+
+        loop.close()
 
     sigs = {sig for sig, _ in registered}
     assert signal.SIGTERM in sigs

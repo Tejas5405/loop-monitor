@@ -108,8 +108,11 @@ class MonitorWorker:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
-        loop.add_signal_handler(signal.SIGTERM, self._request_shutdown)
-        loop.add_signal_handler(signal.SIGINT, self._request_shutdown)
+        def handle_signal():
+            loop.call_soon_threadsafe(self._request_shutdown)
+
+        signal.signal(signal.SIGTERM, handle_signal)
+        signal.signal(signal.SIGINT, handle_signal)
 
         heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
         heartbeat.start()
