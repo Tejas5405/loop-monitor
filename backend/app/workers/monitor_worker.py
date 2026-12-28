@@ -190,6 +190,12 @@ class MonitorWorker:
                 return
 
             now = datetime.now(UTC)
+            print(f"[worker DEBUG] _tick: claim now={now.isoformat()} avail={available}", flush=True)
+            from sqlalchemy import text as _text
+            _sql = "SELECT id, claimed_by, lease_expires_at, next_check_at, enabled FROM monitors WHERE id = 1"
+            with Session(engine) as _s:
+                _raw = _s.execute(_text(_sql)).all()
+            print(f"[worker DEBUG] _tick: raw row id1={_raw}", flush=True)
             with Session(engine) as session:
                 due = monitor_service.claim_due_monitors(
                     session,
