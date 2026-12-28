@@ -238,6 +238,10 @@ MON_STATE=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1
   "SELECT id, enabled, next_check_at, now() AS db_now, next_check_at <= now() AS due, claimed_by FROM monitors WHERE user_id=$USER_ID;" 2>&1) || true
 _log "monitor state: $MON_STATE"
 
+CLAIM_STATE=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tA -c \
+  "SELECT id FROM monitors WHERE enabled AND (lease_expires_at IS NULL OR lease_expires_at <= now()) AND next_check_at <= now();" 2>&1) || true
+_log "raw sql claimable: $CLAIM_STATE"
+
 ###############################################################################
 # 13. Worker check-start confirmation (worker actually began executing a check)
 ###############################################################################
