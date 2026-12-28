@@ -84,20 +84,16 @@ class MonitorWorker:
         self._stop_event = threading.Event()
         self._drain_tasks: set[asyncio.Task] = set()
 
-    def _handle_signal(self, signum: int, frame) -> None:
-        """Signal handler (SIGTERM/SIGINT): request graceful shutdown.
-
-        Sets the asyncio stop event so the run loop exits its poll cycle and
-        enters the drain phase, and sets the threading stop event so the
-        heartbeat loop can exit. Idempotent for duplicate signals.
-        """
+    def _request_shutdown(self) -> None:
+        """Request graceful shutdown (called from signal handler via event loop)."""
         if self._shutdown_state == "RUNNING":
             self._shutdown_state = "STOP_REQUESTED"
         self._stop.set()
         self._stop_event.set()
         print(
-            f"[worker] signal {signum} received (id={self.worker_id}); " f"shutdown state={self._shutdown_state}",
+            f"[worker] shutdown requested (id={self.worker_id}); shutdown state={self._shutdown_state}",
             file=sys.stderr,
+            flush=True,
         )
 
     def run(self) -> None:
@@ -112,8 +108,8 @@ class MonitorWorker:
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
 
-        signal.signal(signal.SIGTERM, self._handle_signal)
-        signal.signal(signal.SIGINT, self._handle_signal)
+        loop.add_signal_handler(signal.SIGTERM, self._request_shutdown)
+        loop.add_signal_handler(signal.SIGINT, self._request_shutdown)
 
         heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
         heartbeat.start()
