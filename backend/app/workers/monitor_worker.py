@@ -185,7 +185,7 @@ class MonitorWorker:
                 return
 
             now = datetime.now(UTC)
-            print(f"[worker DEBUG] _tick: calling claim_due_monitors now={now.isoformat()} worker_id={self.worker_id}", flush=True)
+            print(f"[worker DEBUG] _tick: claim now={now.isoformat()} wid={self.worker_id}", flush=True)
             with Session(engine) as session:
                 due = monitor_service.claim_due_monitors(
                     session,
@@ -223,7 +223,7 @@ class MonitorWorker:
             await asyncio.sleep(0)
 
     async def _process_monitor(self, monitor_id: int) -> None:
-        print(f"[worker DEBUG] _process_monitor: starting for monitor_id={monitor_id} worker_id={self.worker_id}", flush=True)
+        print(f"[worker DEBUG] _process_monitor: start mid={monitor_id} wid={self.worker_id}", flush=True)
         self._active_jobs += 1
         worker_active_jobs.set(self._active_jobs)
         try:
