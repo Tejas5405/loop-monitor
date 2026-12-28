@@ -185,6 +185,7 @@ class MonitorWorker:
                 return
 
             now = datetime.now(UTC)
+            print(f"[worker DEBUG] _tick: calling claim_due_monitors now={now.isoformat()} worker_id={self.worker_id}", flush=True)
             with Session(engine) as session:
                 due = monitor_service.claim_due_monitors(
                     session,
@@ -194,9 +195,8 @@ class MonitorWorker:
                     worker_id=self.worker_id,
                     commit=True,
                 )
-                # Collect IDs before the session closes: ORM instances are detached
-                # afterwards and must not be used outside this scope.
                 due_ids = [monitor.id for monitor in due]
+            print(f"[worker DEBUG] _tick: claim_due_monitors returned {len(due_ids)} ids={due_ids}", flush=True)
 
             self._queued = self._count_due(now)
             worker_queued_monitors.set(self._queued)
@@ -223,6 +223,7 @@ class MonitorWorker:
             await asyncio.sleep(0)
 
     async def _process_monitor(self, monitor_id: int) -> None:
+        print(f"[worker DEBUG] _process_monitor: starting for monitor_id={monitor_id} worker_id={self.worker_id}", flush=True)
         self._active_jobs += 1
         worker_active_jobs.set(self._active_jobs)
         try:
