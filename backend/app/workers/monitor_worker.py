@@ -121,7 +121,7 @@ class MonitorWorker:
         try:
             loop.run_until_complete(self._run_loop())
         finally:
-            print(f"[worker] run_loop done, shutting down", flush=True)
+            print("[worker] run_loop done, shutting down", flush=True)
             worker_up.set(0)
             loop.close()
             # Stop the heartbeat thread and write a final "stopped" heartbeat
@@ -132,7 +132,7 @@ class MonitorWorker:
                 self._write_heartbeat(status="stopped")
             except Exception as exc:  # noqa: BLE001
                 print(f"[worker] final heartbeat error: {exc}", file=sys.stderr)
-            print(f"[worker] run() exiting", flush=True)
+            print("[worker] run() exiting", flush=True)
 
     async def _run_loop(self) -> None:
         while not self._stop.is_set():
@@ -159,7 +159,7 @@ class MonitorWorker:
                 print(f"[worker] drain timed out after {self._drain_timeout}s", flush=True)
                 return
         self._shutdown_state = "STOPPED"
-        print(f"[worker] drain complete", flush=True)
+        print("[worker] drain complete", flush=True)
         self._release_own_leases()
 
     def _update_monitor_gauges(self) -> None:
