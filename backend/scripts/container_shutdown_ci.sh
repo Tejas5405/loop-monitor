@@ -190,36 +190,10 @@ sleep 1
 _log "slow_server_started port=$PORT"
 
 ###############################################################################
-# 10. Worker container creation
+# 10. Due monitor insertion (before worker start so the worker's first tick
+#     claims it immediately; the worker poll interval is 60s by default and
+#     the test window is only 40s).
 ###############################################################################
-_stage "worker_start"
-docker run -d --name "$WORKER_CONTAINER" --network "$NETWORK_MODE" \
-  -e DATABASE_URL="$DBURL" -e SECRET_KEY="$SECRET_KEY" \
-  -e MONITORING_INTERVAL_SECONDS=1 -e SSRF_ALLOW_LOOPBACK=true \
-  -e ALLOWED_PORTS="80,443,$PORT" \
-  "$IMAGE" python app/workers/monitor_worker.py >/dev/null || fail "docker run $WORKER_CONTAINER" 1
-_log "worker_container_started"
-
-###############################################################################
-# 11. Worker readiness
-###############################################################################
-_stage "worker_ready"
-if ! docker inspect -f '{{.State.Running}}' "$WORKER_CONTAINER" 2>/dev/null | grep -q true; then
-  _log "worker logs:"; docker logs "$WORKER_CONTAINER" 2>&1 | tail -40 || true
-  fail "worker not running" 1
-fi
-for i in $(seq 1 40); do
-  [ -f /tmp/server_hit ] && break
-  sleep 1
-done
-if [ ! -f /tmp/server_hit ]; then
-  _log "worker logs:"; docker logs "$WORKER_CONTAINER" 2>&1 | tail -40 || true
-  fail "worker never started check" 1
-fi
-_log "worker_ready_server_up"
-
-###############################################################################
-# 12. Due monitor insertion
 ###############################################################################
 _stage "monitor_insert"
 docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tA -c \
@@ -265,7 +239,37 @@ with Session(e) as s:
 _log "python sqlalchemy claimable: $PY_CLAIM"
 
 ###############################################################################
-# 13. Worker check-start confirmation (worker actually began executing a check)
+# 13. Worker container creation (started after the monitor is inserted so the
+#     worker's first tick claims the due monitor immediately).
+###############################################################################
+_stage "worker_start"
+docker run -d --name "$WORKER_CONTAINER" --network "$NETWORK_MODE" \
+  -e DATABASE_URL="$DBURL" -e SECRET_KEY="$SECRET_KEY" \
+  -e MONITORING_INTERVAL_SECONDS=1 -e SSRF_ALLOW_LOOPBACK=true \
+  -e ALLOWED_PORTS="80,443,$PORT" \
+  "$IMAGE" python app/workers/monitor_worker.py >/dev/null || fail "docker run $WORKER_CONTAINER" 1
+_log "worker_container_started"
+
+###############################################################################
+# 14. Worker readiness
+###############################################################################
+_stage "worker_ready"
+if ! docker inspect -f '{{.State.Running}}' "$WORKER_CONTAINER" 2>/dev/null | grep -q true; then
+  _log "worker logs:"; docker logs "$WORKER_CONTAINER" 2>&1 | tail -40 || true
+  fail "worker not running" 1
+fi
+for i in $(seq 1 40); do
+  [ -f /tmp/server_hit ] && break
+  sleep 1
+done
+if [ ! -f /tmp/server_hit ]; then
+  _log "worker logs:"; docker logs "$WORKER_CONTAINER" 2>&1 | tail -40 || true
+  fail "worker never started check" 1
+fi
+_log "worker_ready_server_up"
+
+###############################################################################
+# 15. Worker check-start confirmation (worker actually began executing a check)
 ###############################################################################
 _stage "worker_check_started"
 for i in $(seq 1 40); do
@@ -279,7 +283,7 @@ fi
 _log "worker_check_started uid=$UID"
 
 ###############################################################################
-# 14. Docker stop request
+# 16. Docker stop request
 ###############################################################################
 _stage "docker_stop"
 START=$(date +%s)
@@ -289,13 +293,13 @@ CODE=$(docker inspect -f '{{.State.ExitCode}}' "$WORKER_CONTAINER")
 _log "STOP_SECONDS=$((END-START)) EXIT_CODE=$CODE"
 
 ###############################################################################
-# 15. Worker exit and status inspection (already captured above)
+# 17. Worker exit and status inspection (already captured above)
 ###############################################################################
 _stage "worker_exit"
 _log "worker_exit code=$CODE"
 
 ###############################################################################
-# 16. Database assertions
+# 18. Database assertions
 ###############################################################################
 _stage "assertions"
 RESULTS=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT count(*) FROM check_results;")
@@ -307,5 +311,5 @@ _log "RESULTS=$RESULTS CLAIMED_BY=$CLAIMED"
 _log "PASS container_shutdown"
 
 ###############################################################################
-# 17. Cleanup (runs via EXIT trap on success and failure)
+# 19. Cleanup (runs via EXIT trap on success and failure)
 ###############################################################################
