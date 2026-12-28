@@ -124,7 +124,6 @@ def claim_due_monitors(
         )
         .order_by(Monitor.next_check_at)
         .limit(limit)
-        .with_for_update(skip_locked=True)
     )
     monitors = list(session.exec(statement).all())
 
