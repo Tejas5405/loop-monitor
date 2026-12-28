@@ -288,6 +288,23 @@ fi
 _log "worker_ready_server_up"
 
 ###############################################################################
+# Diagnostic: run a fresh MonitorWorker._tick() in docker exec to see if the
+# _tick() code path itself claims the monitor (isolating if the issue is the
+# running worker's instance/context vs the code).
+###############################################################################
+NEW_TICK=$(docker exec "$WORKER_CONTAINER" python -c "
+import asyncio
+from app.workers.monitor_worker import MonitorWorker
+
+async def main():
+    w = MonitorWorker(poll_interval=1, concurrency=5)
+    await w._tick()
+
+asyncio.run(main())
+" 2>&1) || true
+_log "new MonitorWorker._tick: $NEW_TICK"
+
+###############################################################################
 # 15. Worker check-start confirmation (worker actually began executing a check)
 ###############################################################################
 _stage "worker_check_started"
