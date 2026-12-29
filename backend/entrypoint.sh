@@ -12,16 +12,4 @@ for i in $(seq 1 30); do
 done
 
 echo "[entrypoint] Starting Pulse service..."
-"$@" &
-CHILD_PID=$!
-
-# Forward SIGTERM/SIGINT to the child process
-forward_signal() {
-  kill -TERM "$CHILD_PID" 2>/dev/null || true
-}
-trap forward_signal TERM INT
-
-# Wait for the child to exit
-wait "$CHILD_PID"
-EXIT_CODE=$?
-exit $EXIT_CODE
+exec "$@"

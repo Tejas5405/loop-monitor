@@ -114,10 +114,21 @@ class MonitorWorker:
         def handle_signal(signum, frame):
             print(f"[worker] received signal {signum}, requesting shutdown", file=sys.stderr, flush=True)
             self._stop_event.set()
-            loop.call_soon_threadsafe(self._request_shutdown)
+            try:
+                loop.call_soon_threadsafe(self._request_shutdown)
+            except Exception as e:
+                print(f"[worker] call_soon_threadsafe error: {e}", file=sys.stderr, flush=True)
 
-        signal.signal(signal.SIGTERM, handle_signal)
-        signal.signal(signal.SIGINT, handle_signal)
+        try:
+            signal.signal(signal.SIGTERM, handle_signal)
+            print("[worker] SIGTERM handler registered", file=sys.stderr, flush=True)
+        except Exception as e:
+            print(f"[worker] signal.signal(SIGTERM) error: {e}", file=sys.stderr, flush=True)
+        try:
+            signal.signal(signal.SIGINT, handle_signal)
+            print("[worker] SIGINT handler registered", file=sys.stderr, flush=True)
+        except Exception as e:
+            print(f"[worker] signal.signal(SIGINT) error: {e}", file=sys.stderr, flush=True)
 
         heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
         heartbeat.start()
