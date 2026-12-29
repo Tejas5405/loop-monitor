@@ -109,15 +109,21 @@ class MonitorWorker:
         asyncio.set_event_loop(loop)
         self._stop = asyncio.Event()
 
-        import os as _os
+        # Block signals in the main thread; a dedicated thread waits for them
+        # via sigwait() so delivery is reliable even when the event loop is
+        # busy in synchronous (DB) work.
+        signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM, signal.SIGINT])
 
-        def handle_signal(signum, frame):
-            print("[worker] SIGTERM received", file=sys.stderr, flush=True)
+        def _signal_waiter():
+            sig = signal.sigwait([signal.SIGTERM, signal.SIGINT])
+            print(f"[worker] received signal {sig}, requesting shutdown", file=sys.stderr, flush=True)
             self._stop_event.set()
-            _os._exit(0)
+            try:
+                loop.call_soon_threadsafe(self._request_shutdown)
+            except RuntimeError:
+                pass
 
-        signal.signal(signal.SIGTERM, handle_signal)
-        signal.signal(signal.SIGINT, handle_signal)
+        threading.Thread(target=_signal_waiter, daemon=True, name="signal-waiter").start()
 
         heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
         heartbeat.start()
