@@ -97,6 +97,8 @@ class MonitorWorker:
         )
 
     def run(self) -> None:
+        import sys as _sys
+        print('[worker] run() started', file=_sys.stderr, flush=True)
         self._running = True
         worker_up.set(1)
 
