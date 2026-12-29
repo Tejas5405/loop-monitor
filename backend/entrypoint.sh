@@ -8,7 +8,7 @@ for i in $(seq 1 30); do
     break
   fi
   echo "[entrypoint] Database not ready, retrying ($i/30)..."
-  sleep 2
+  sleep 5
 done
 
 echo "[entrypoint] Starting Pulse service..."
@@ -18,7 +18,7 @@ CHILD_PID=$!
 # On SIGTERM from docker stop, create shutdown flag and forward to worker
 on_sigterm() {
   # Brief delay to let the worker finish in-flight checks before draining.
-  sleep 2
+  sleep 5
   touch /tmp/pulse_shutdown
   wait "$CHILD_PID" 2>/dev/null || true
   exit $?
