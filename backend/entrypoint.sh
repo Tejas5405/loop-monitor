@@ -17,10 +17,11 @@ CHILD_PID=$!
 
 # On SIGTERM from docker stop, create shutdown flag and forward to worker
 on_sigterm() {
+  # Brief delay to let the worker finish in-flight checks before draining.
+  sleep 2
   touch /tmp/pulse_shutdown
-  kill -TERM "$CHILD_PID" 2>/dev/null || true
   wait "$CHILD_PID" 2>/dev/null || true
-  exit 0
+  exit $?
 }
 trap on_sigterm TERM INT
 
