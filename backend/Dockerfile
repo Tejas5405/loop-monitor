@@ -39,7 +39,7 @@ RUN groupadd -r pulse && useradd -r -g pulse -d /app -s /sbin/nologin pulse && \
     chown -R pulse:pulse /app
 USER pulse
 
-ENTRYPOINT ["/usr/bin/dumb-init", "--", "/usr/local/bin/entrypoint.sh"]
+ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \

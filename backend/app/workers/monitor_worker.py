@@ -111,24 +111,25 @@ class MonitorWorker:
         asyncio.set_event_loop(loop)
         self._stop = asyncio.Event()
 
-        def handle_signal(signum, frame):
-            print(f"[worker] received signal {signum}, requesting shutdown", file=sys.stderr, flush=True)
+        # Use sigwait in a separate thread for reliable signal delivery,
+        # even when running as PID 1.
+        def _block_signals():
+            signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM, signal.SIGINT])
+
+        _block_signals()
+
+        def _signal_waiter():
+            print("[worker] signal waiter started", file=sys.stderr, flush=True)
+            sig = signal.sigwait([signal.SIGTERM, signal.SIGINT])
+            print(f"[worker] sigwait returned {sig}, requesting shutdown", file=sys.stderr, flush=True)
             self._stop_event.set()
             try:
                 loop.call_soon_threadsafe(self._request_shutdown)
-            except Exception as e:
-                print(f"[worker] call_soon_threadsafe error: {e}", file=sys.stderr, flush=True)
+            except RuntimeError:
+                pass
 
-        try:
-            signal.signal(signal.SIGTERM, handle_signal)
-            print("[worker] SIGTERM handler registered", file=sys.stderr, flush=True)
-        except Exception as e:
-            print(f"[worker] signal.signal(SIGTERM) error: {e}", file=sys.stderr, flush=True)
-        try:
-            signal.signal(signal.SIGINT, handle_signal)
-            print("[worker] SIGINT handler registered", file=sys.stderr, flush=True)
-        except Exception as e:
-            print(f"[worker] signal.signal(SIGINT) error: {e}", file=sys.stderr, flush=True)
+        threading.Thread(target=_signal_waiter, daemon=True, name="signal-waiter").start()
+        print("[worker] signal waiter thread started", file=sys.stderr, flush=True)
 
         heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
         heartbeat.start()
