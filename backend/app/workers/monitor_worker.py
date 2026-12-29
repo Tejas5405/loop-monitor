@@ -203,7 +203,6 @@ class MonitorWorker:
                     commit=True,
                 )
                 due_ids = [monitor.id for monitor in due]
-                print(f"[worker] claimed {len(due_ids)} monitors: {due_ids}", file=sys.stderr, flush=True)
             worker_queued_monitors.set(self._queued)
             self._update_monitor_gauges()
 
@@ -217,7 +216,6 @@ class MonitorWorker:
             # them with a bounded timeout. Claims are already leased, so
             # parallel checks cannot duplicate work.
             for monitor_id in due_ids:
-                print(f"[worker] creating task for monitor {monitor_id}", file=sys.stderr, flush=True)
                 task = asyncio.create_task(self._process_monitor(monitor_id))
                 self._drain_tasks.add(task)
                 task.add_done_callback(self._drain_tasks.discard)
@@ -262,11 +260,6 @@ class MonitorWorker:
                     expected_status_code=monitor.expected_status_code,
                     timeout_seconds=monitor.timeout_seconds,
                 )
-                print(
-                    f"[worker] monitor {monitor_id} result: success={result.success}",
-                    file=sys.stderr,
-                    flush=True,
-                )
                 persisted = monitor_service.update_monitor_after_check(
                     session,
                     monitor,
@@ -278,7 +271,6 @@ class MonitorWorker:
                     response_size_bytes=result.response_size_bytes,
                     now=now,
                 )
-                print(f"[worker] check result persisted: {persisted is not None}", file=sys.stderr, flush=True)
                 if persisted is None:
                     return
                 session.refresh(monitor)
