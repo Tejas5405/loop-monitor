@@ -111,25 +111,10 @@ class MonitorWorker:
         asyncio.set_event_loop(loop)
         self._stop = asyncio.Event()
 
-        # Use sigwait in a separate thread for reliable signal delivery,
-        # even when running as PID 1.
-        def _block_signals():
-            signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM, signal.SIGINT])
-
-        _block_signals()
-
-        def _signal_waiter():
-            print("[worker] signal waiter started", file=sys.stderr, flush=True)
-            sig = signal.sigwait([signal.SIGTERM, signal.SIGINT])
-            print(f"[worker] sigwait returned {sig}, requesting shutdown", file=sys.stderr, flush=True)
-            self._stop_event.set()
-            try:
-                loop.call_soon_threadsafe(self._request_shutdown)
-            except RuntimeError:
-                pass
-
-        threading.Thread(target=_signal_waiter, daemon=True, name="signal-waiter").start()
-        print("[worker] signal waiter thread started", file=sys.stderr, flush=True)
+        # Graceful shutdown is triggered via /tmp/pulse_shutdown flag file
+        # created by the entrypoint's SIGTERM trap. The main loop polls
+        # this flag via os.path.exists() so no signal handler is required.
+        pass
 
         heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
         heartbeat.start()
@@ -151,7 +136,7 @@ class MonitorWorker:
             print("[worker] run() exiting", flush=True)
 
     async def _run_loop(self) -> None:
-        while not self._stop.is_set() and not self._stop_event.is_set():
+        while not self._stop.is_set() and not self._stop_event.is_set() and not os.path.exists('/tmp/pulse_shutdown'):
             try:
                 await self._tick()
             except Exception:  # noqa: BLE001
@@ -195,7 +180,7 @@ class MonitorWorker:
             return int(session.exec(statement).one())
 
     async def _tick(self) -> None:
-        while not self._stop.is_set() and not self._stop_event.is_set():
+        while not self._stop.is_set() and not self._stop_event.is_set() and not os.path.exists('/tmp/pulse_shutdown'):
             available = self.concurrency - self._active_jobs
             if available <= 0:
                 try:
