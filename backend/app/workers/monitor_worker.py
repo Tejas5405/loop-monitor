@@ -181,7 +181,10 @@ class MonitorWorker:
         while not self._stop.is_set():
             available = self.concurrency - self._active_jobs
             if available <= 0:
-                await asyncio.sleep(0.1)
+                try:
+                    await asyncio.wait_for(self._stop.wait(), timeout=0.1)
+                except TimeoutError:
+                    pass
                 continue
             if self._shutdown_state != "RUNNING":
                 # Stop accepting new claims once shutting down; let in-flight
