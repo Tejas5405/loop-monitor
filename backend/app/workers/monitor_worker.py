@@ -109,7 +109,7 @@ class MonitorWorker:
         asyncio.set_event_loop(loop)
         self._stop = asyncio.Event()
 
-        def handle_signal():
+        def handle_signal(signum, frame):
             loop.call_soon_threadsafe(self._request_shutdown)
 
         signal.signal(signal.SIGTERM, handle_signal)
