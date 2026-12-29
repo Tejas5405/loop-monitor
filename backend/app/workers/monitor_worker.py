@@ -109,21 +109,13 @@ class MonitorWorker:
         asyncio.set_event_loop(loop)
         self._stop = asyncio.Event()
 
-        # Block signals in the main thread; a dedicated thread waits for them
-        # via sigwait() so delivery is reliable even when the event loop is
-        # busy in synchronous (DB) work.
-        signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGTERM, signal.SIGINT])
-
-        def _signal_waiter():
-            sig = signal.sigwait([signal.SIGTERM, signal.SIGINT])
-            print(f"[worker] received signal {sig}, requesting shutdown", file=sys.stderr, flush=True)
+        def handle_signal(signum, frame):
+            print(f"[worker] received signal {signum}, requesting shutdown", file=sys.stderr, flush=True)
             self._stop_event.set()
-            try:
-                loop.call_soon_threadsafe(self._request_shutdown)
-            except RuntimeError:
-                pass
+            loop.call_soon_threadsafe(self._request_shutdown)
 
-        threading.Thread(target=_signal_waiter, daemon=True, name="signal-waiter").start()
+        signal.signal(signal.SIGTERM, handle_signal)
+        signal.signal(signal.SIGINT, handle_signal)
 
         heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
         heartbeat.start()
@@ -145,7 +137,7 @@ class MonitorWorker:
             print("[worker] run() exiting", flush=True)
 
     async def _run_loop(self) -> None:
-        while not self._stop.is_set() and not self._stop_event.is_set() and not os.path.exists('/tmp/pulse_shutdown'):
+        while not self._stop.is_set() and not self._stop_event.is_set():
             try:
                 await self._tick()
             except Exception:  # noqa: BLE001
@@ -189,7 +181,7 @@ class MonitorWorker:
             return int(session.exec(statement).one())
 
     async def _tick(self) -> None:
-        while not self._stop.is_set() and not self._stop_event.is_set() and not os.path.exists('/tmp/pulse_shutdown'):
+        while not self._stop.is_set() and not self._stop_event.is_set():
             available = self.concurrency - self._active_jobs
             if available <= 0:
                 try:
