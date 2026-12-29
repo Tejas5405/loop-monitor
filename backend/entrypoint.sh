@@ -15,4 +15,16 @@ for i in $(seq 1 30); do
 done
 
 echo "[entrypoint] Starting Pulse service..."
-exec "$@"
+# Run as a child process (not PID 1) so SIGTERM is delivered reliably.
+# As PID 1, Python does not receive SIGTERM from Docker's stop command.
+"$@" &
+CHILD_PID=$!
+
+forward_signal() {
+    kill -TERM "$CHILD_PID" 2>/dev/null || true
+}
+trap forward_signal TERM INT
+
+wait "$CHILD_PID"
+EXIT_CODE=$?
+exit $EXIT_CODE
