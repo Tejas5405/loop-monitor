@@ -145,7 +145,7 @@ class MonitorWorker:
             print("[worker] run() exiting", flush=True)
 
     async def _run_loop(self) -> None:
-        while not self._stop.is_set() and not self._stop_event.is_set():
+        while not self._stop.is_set() and not self._stop_event.is_set() and not os.path.exists('/tmp/pulse_shutdown'):
             try:
                 await self._tick()
             except Exception:  # noqa: BLE001
@@ -189,7 +189,7 @@ class MonitorWorker:
             return int(session.exec(statement).one())
 
     async def _tick(self) -> None:
-        while not self._stop.is_set() and not self._stop_event.is_set():
+        while not self._stop.is_set() and not self._stop_event.is_set() and not os.path.exists('/tmp/pulse_shutdown'):
             available = self.concurrency - self._active_jobs
             if available <= 0:
                 try:
