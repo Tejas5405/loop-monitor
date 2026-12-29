@@ -12,4 +12,11 @@ for i in $(seq 1 30); do
 done
 
 echo "[entrypoint] Starting Pulse service..."
-exec "$@"
+"$@" > /proc/1/fd/1 2> /proc/1/fd/2 &
+CHILD_PID=$!
+
+trap 'kill -TERM "$CHILD_PID" 2>/dev/null || true; wait "$CHILD_PID"' TERM INT
+
+wait "$CHILD_PID"
+EXIT_CODE=$?
+exit $EXIT_CODE
