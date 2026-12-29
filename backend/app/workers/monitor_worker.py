@@ -10,7 +10,6 @@ liveness and queue depth are observable from the API/DB.
 
 import asyncio
 import os
-import signal
 import socket
 import sys
 import threading
