@@ -35,17 +35,45 @@ import {
   TabsTrigger,
   useToast,
 } from '../components/ui';
-import { classifyApiError } from '../utils/ux';
+import {
+  buildListFilterSearch,
+  classifyApiError,
+  parseListFilterParams,
+} from '../utils/ux';
 import type { CheckResult, Deployment, Incident } from '../types';
 
 type IncidentFilter = 'all' | 'active' | 'acknowledged' | 'resolved';
+const INCIDENT_FILTERS: readonly IncidentFilter[] = ['all', 'active', 'acknowledged', 'resolved'];
 
 export function IncidentsListPage({ onNavigate }: { onNavigate: (path: string) => void }) {
   const [incidents, setIncidents] = useState<Incident[]>([]);
-  const [filter, setFilter] = useState<IncidentFilter>('all');
-  const [search, setSearch] = useState('');
+  const initialFilters = useMemo(
+    () =>
+      parseListFilterParams<IncidentFilter>(
+        typeof window !== 'undefined' ? window.location.search : '',
+        {
+          allowedStatuses: INCIDENT_FILTERS,
+          defaultStatus: 'all',
+        }
+      ),
+    []
+  );
+  const [filter, setFilter] = useState<IncidentFilter>(initialFilters.status);
+  const [search, setSearch] = useState(initialFilters.q);
   const [loading, setLoading] = useState(true);
   const [errorObj, setErrorObj] = useState<unknown>(null);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const nextSearch = buildListFilterSearch(
+      { q: search, status: filter },
+      { status: 'all' }
+    );
+    const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+    if (nextUrl !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [search, filter]);
 
   const load = useCallback(async () => {
     setErrorObj(null);
@@ -504,7 +532,7 @@ export function IncidentDetailPage({
         </Card>
       ) : incident.resolution_note ? (
         <Card className="p-5">
-          <p className="text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)]">
+          <p className="text-xs font-medium text-[var(--text-muted)]">
             Resolution note
           </p>
           <p className="mt-2 text-sm text-[var(--text-primary)] whitespace-pre-wrap">

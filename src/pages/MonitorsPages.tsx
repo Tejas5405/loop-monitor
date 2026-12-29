@@ -31,6 +31,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  CHART_THEME,
   Checkbox,
   ConfirmDialog,
   DetailPageSkeleton,
@@ -58,8 +59,10 @@ import {
   useToast,
 } from '../components/ui';
 import {
+  buildListFilterSearch,
   classifyApiError,
   getMonitorHealthState,
+  parseListFilterParams,
   validateMonitorFields,
 } from '../utils/ux';
 import type {
@@ -73,6 +76,9 @@ import type {
 
 type MonitorFilter = 'all' | 'up' | 'issues' | 'paused';
 type MonitorSort = 'name' | 'status' | 'uptime' | 'latency' | 'lastChecked';
+
+const MONITOR_FILTERS: readonly MonitorFilter[] = ['all', 'up', 'issues', 'paused'];
+const MONITOR_SORTS: readonly MonitorSort[] = ['name', 'status', 'uptime', 'latency', 'lastChecked'];
 
 const STATUS_RANK: Record<string, number> = {
   down: 0,
@@ -111,14 +117,39 @@ export function MonitorsListPage({
 }) {
   const [monitors, setMonitors] = useState<Monitor[]>([]);
   const [loading, setLoading] = useState(true);
-  const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<MonitorFilter>('all');
-  const [sortBy, setSortBy] = useState<MonitorSort>('name');
+  const initialFilters = useMemo(
+    () =>
+      parseListFilterParams<MonitorFilter, MonitorSort>(
+        typeof window !== 'undefined' ? window.location.search : '',
+        {
+          allowedStatuses: MONITOR_FILTERS,
+          defaultStatus: 'all',
+          allowedSorts: MONITOR_SORTS,
+          defaultSort: 'name',
+        }
+      ),
+    []
+  );
+  const [search, setSearch] = useState(initialFilters.q);
+  const [statusFilter, setStatusFilter] = useState<MonitorFilter>(initialFilters.status);
+  const [sortBy, setSortBy] = useState<MonitorSort>(initialFilters.sort ?? 'name');
   const [busyId, setBusyId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Monitor | null>(null);
   const [deleteErr, setDeleteErr] = useState<string | null>(null);
   const [errorObj, setErrorObj] = useState<unknown>(null);
   const { toast } = useToast();
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const nextSearch = buildListFilterSearch(
+      { q: search, status: statusFilter, sort: sortBy },
+      { status: 'all', sort: 'name' }
+    );
+    const nextUrl = `${window.location.pathname}${nextSearch}${window.location.hash}`;
+    if (nextUrl !== `${window.location.pathname}${window.location.search}${window.location.hash}`) {
+      window.history.replaceState(null, '', nextUrl);
+    }
+  }, [search, statusFilter, sortBy]);
 
   const load = useCallback(async () => {
     setErrorObj(null);
@@ -1207,12 +1238,10 @@ export function MonitorDetailPage({
 
   const { monitor, stats, checks, incidents, deployments } = data;
 
-  const chartGrid = theme === 'dark' ? '#1E2534' : '#ECEEF2';
-  const chartTick = theme === 'dark' ? '#94A3B8' : '#526075';
-  const chartStroke = theme === 'dark' ? '#60A5FA' : '#2563EB';
-  const tooltipBg = theme === 'dark' ? '#111622' : '#FFFFFF';
-  const tooltipBorder = theme === 'dark' ? '#313B4F' : '#D2D6E0';
-  const tooltipText = theme === 'dark' ? '#F8FAFC' : '#0F172A';
+  const chartGrid = CHART_THEME.grid;
+  const chartTick = CHART_THEME.tick;
+  const chartStroke = CHART_THEME.secondary;
+  void theme;
 
   return (
     <div className="space-y-6">
@@ -1291,7 +1320,7 @@ export function MonitorDetailPage({
         <dl className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-xs">
           <div>
             <dt className="text-[var(--text-muted)]">Type</dt>
-            <dd className="font-mono font-semibold text-[var(--text-primary)] mt-0.5 uppercase">
+            <dd className="font-mono font-semibold text-[var(--text-primary)] mt-0.5 capitalize">
               {monitor.serviceType}
             </dd>
           </div>
@@ -1407,13 +1436,7 @@ export function MonitorDetailPage({
                     width={54}
                   />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: tooltipBg,
-                      borderColor: tooltipBorder,
-                      color: tooltipText,
-                      borderRadius: '10px',
-                      fontSize: '12px',
-                    }}
+                    contentStyle={CHART_THEME.tooltipStyle}
                   />
                   <Area
                     type="monotone"

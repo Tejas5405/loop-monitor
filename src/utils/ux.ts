@@ -603,3 +603,61 @@ export function validateAuthFields(
   }
   return errors;
 }
+
+export interface ListFilterState<S extends string, O extends string = string> {
+  q: string;
+  status: S;
+  sort?: O;
+}
+
+/**
+ * Reads list search, status, and optional sort values from a URL query string,
+ * enforcing explicit allow-lists so invalid or tampered query values fall back safely.
+ */
+export function parseListFilterParams<S extends string, O extends string = string>(
+  search: string,
+  config: {
+    allowedStatuses: readonly S[];
+    defaultStatus: S;
+    allowedSorts?: readonly O[];
+    defaultSort?: O;
+  }
+): ListFilterState<S, O> {
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const rawQ = params.get('q') ?? '';
+  const q = rawQ.slice(0, 120);
+
+  const rawStatus = params.get('status') ?? '';
+  const status = (config.allowedStatuses as readonly string[]).includes(rawStatus)
+    ? (rawStatus as S)
+    : config.defaultStatus;
+
+  if (config.allowedSorts && config.defaultSort !== undefined) {
+    const rawSort = params.get('sort') ?? '';
+    const sort = (config.allowedSorts as readonly string[]).includes(rawSort)
+      ? (rawSort as O)
+      : config.defaultSort;
+    return { q, status, sort };
+  }
+
+  return { q, status };
+}
+
+/**
+ * Serializes active list filters into a clean query string (omitting defaults).
+ */
+export function buildListFilterSearch<S extends string, O extends string = string>(
+  state: ListFilterState<S, O>,
+  defaults: { status: S; sort?: O }
+): string {
+  const params = new URLSearchParams();
+  const trimmedQ = state.q.trim().slice(0, 120);
+  if (trimmedQ) params.set('q', trimmedQ);
+  if (state.status !== defaults.status) params.set('status', state.status);
+  if (state.sort !== undefined && defaults.sort !== undefined && state.sort !== defaults.sort) {
+    params.set('sort', state.sort);
+  }
+  const serialized = params.toString();
+  return serialized ? `?${serialized}` : '';
+}
+

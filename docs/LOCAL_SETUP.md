@@ -158,7 +158,7 @@ Every script below exists in `package.json` and was verified directly against th
 | `npm run start` | `tsx server.ts` | Starts Express API server (`server.ts`) |
 | `npm run worker` | `tsx server/worker-main.ts` | Starts standalone background monitoring worker (`WORKER_METRICS_PORT=9100`) |
 | `npm run migrate` | `tsx server/migrate.ts` | Applies advisory-locked PostgreSQL migrations |
-| `npm run test` | `tsx --test ...` | Runs 8 unit test suites (SSRF, analytics, webhook, auth, Google auth, engine, config, UX) |
+| `npm run test` | `tsx --test ...` | Runs 9 unit & security test files (68 tests across SSRF, analytics, webhook, auth, Google auth, engine, config, security, UX) |
 | `npm run test:pg` | `tsx --test server/postgres.integration.test.ts` | Runs all 17 PostgreSQL 16 integration tests (requires isolated test DB) |
 | `npm run lint` | `tsc --noEmit` | TypeScript lint check (note: aliases `tsc --noEmit`, no separate ESLint script) |
 | `npm run typecheck` | `tsc --noEmit` | TypeScript compiler typecheck |

@@ -269,16 +269,16 @@ export function SecuritySection() {
                 </p>
               </div>
 
-              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-4 grid grid-cols-3 gap-2 text-center text-xs">
-                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 py-2">
+              <div className="rounded-xl bg-[var(--surface-subtle)]/65 grid grid-cols-3 divide-x divide-[var(--border-subtle)] text-center text-xs overflow-hidden">
+                <div className="px-2 py-3">
                   <p className="font-mono text-[11px] text-[var(--text-muted)]">Check 1–2</p>
                   <p className="font-semibold text-[var(--text-primary)] mt-0.5">Buffered</p>
                 </div>
-                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 py-2">
+                <div className="px-2 py-3">
                   <p className="font-mono text-[11px] text-[var(--status-down)]">Check 3</p>
                   <p className="font-semibold text-[var(--status-down)] mt-0.5">1 Incident</p>
                 </div>
-                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2 py-2">
+                <div className="px-2 py-3">
                   <p className="font-mono text-[11px] text-[var(--status-up)]">Healthy</p>
                   <p className="font-semibold text-[var(--status-up)] mt-0.5">Auto-closed</p>
                 </div>
@@ -303,17 +303,21 @@ export function SecuritySection() {
                 </p>
               </div>
 
-              <div className="rounded-xl border border-[#222938] bg-[#0E131D] text-[#E2E8F0] p-4 space-y-2 text-xs">
+              <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 p-4 space-y-2.5 text-xs">
                 <div className="flex items-center justify-between gap-3">
-                  <span className="font-medium text-[#F8FAFC]">Public status · Customer view</span>
-                  <span className="font-mono text-[#34D399]">Operational</span>
+                  <span className="font-medium text-[var(--text-primary)]">
+                    Public status · Customer view
+                  </span>
+                  <span className="font-mono font-semibold text-[var(--status-up)]">
+                    Operational
+                  </span>
                 </div>
-                <div className="pt-2 border-t border-[#222938] flex items-center justify-between gap-2 font-mono text-[11px] text-[#94A3B8]">
+                <div className="pt-2.5 border-t border-[var(--border-subtle)] flex items-center justify-between gap-2 font-mono text-[11px] text-[var(--text-muted)]">
                   <span className="inline-flex items-center gap-1.5">
-                    <Lock className="w-3 h-3 text-[#34D399]" aria-hidden="true" />
+                    <Lock className="w-3 h-3 text-[var(--status-up)]" aria-hidden="true" />
                     <span>Target URLs &amp; emails hidden</span>
                   </span>
-                  <span>99.94%</span>
+                  <span className="tabular-nums text-[var(--text-secondary)]">99.94%</span>
                 </div>
               </div>
             </article>
@@ -357,8 +361,8 @@ export function BottomCtaSection({ isAuthenticated, onNavigate }: BottomCtaSecti
             </div>
           </div>
 
-          {/* Right: Workspace Readiness Summary */}
-          <div className="lg:col-span-6 rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/45 p-5 sm:p-6 space-y-4">
+          {/* Right: Workspace Readiness Summary (flattened hairline layout) */}
+          <div className="lg:col-span-6 lg:pl-8 lg:border-l lg:border-[var(--border-subtle)] space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[var(--text-muted)]">
               <span className="inline-flex items-center gap-2 font-medium text-[var(--text-primary)] whitespace-nowrap">
                 <BellRing className="w-3.5 h-3.5 text-[var(--accent-signal)]" aria-hidden="true" />
@@ -369,11 +373,11 @@ export function BottomCtaSection({ isAuthenticated, onNavigate }: BottomCtaSecti
               </span>
             </div>
 
-            <ol className="divide-y divide-[var(--border-subtle)] rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)]">
+            <ol className="divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
               {LAUNCH_STEPS.map((item) => (
                 <li
                   key={item.step}
-                  className="px-4 py-3 flex items-center justify-between gap-3 text-xs"
+                  className="py-3 flex items-center justify-between gap-3 text-xs"
                 >
                   <span className="inline-flex items-center gap-2.5 min-w-0">
                     <CheckCircle2

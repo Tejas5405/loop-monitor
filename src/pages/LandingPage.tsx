@@ -7,9 +7,9 @@ import {
   Clock,
   GitCommitHorizontal,
   Globe,
+  Scale,
   ShieldCheck,
   SlidersHorizontal,
-  Sparkles,
 } from 'lucide-react';
 import { apiFetch } from '../api';
 import { CapabilitiesBentoSection } from '../components/landing/CapabilitiesBentoSection';
@@ -19,7 +19,7 @@ import { LandingNavbar } from '../components/landing/LandingNavbar';
 import { OperationalClaritySection } from '../components/landing/OperationalClaritySection';
 import { ProductShowcase } from '../components/landing/ProductShowcase';
 import { BottomCtaSection, SecuritySection } from '../components/landing/SecurityAndCtaSection';
-import { Button, LoopLogo } from '../components/ui';
+import { Button, LoopLogo, TiltFrame } from '../components/ui';
 
 interface LandingPageProps {
   theme: 'light' | 'dark';
@@ -81,7 +81,7 @@ const PLATFORM_PILLARS = [
     name: 'Honest reporting',
     layer: 'Accuracy',
     detail: 'Unrecorded periods stay clearly marked instead of padded',
-    icon: Sparkles,
+    icon: Scale,
   },
 ];
 
@@ -153,14 +153,11 @@ export function LandingPage({
                   Know when services break
                 </span>
                 <span className="block text-[var(--text-primary)]">
-                  Respond before{' '}
-                  <em className="font-editorial font-normal not-italic">
-                    <span className="font-editorial">users notice</span>
-                  </em>
+                  Respond before <em className="font-editorial font-normal">users notice</em>
                 </span>
               </h1>
 
-              <p className="text-base sm:text-lg text-[var(--text-secondary)] max-w-xl mx-auto leading-relaxed">
+              <p className="text-base sm:text-lg text-[var(--text-secondary)] max-w-2xl mx-auto leading-relaxed [text-wrap:balance]">
                 Continuous website and API monitoring with failure deduplication, signed deployment
                 context, and privacy-filtered public status pages.
               </p>
@@ -180,16 +177,18 @@ export function LandingPage({
                 </button>
               </div>
 
-              <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 text-xs font-mono text-[var(--text-muted)] pt-1">
+              <div className="flex flex-wrap items-center justify-center gap-x-3 sm:gap-x-4 gap-y-1.5 text-xs font-mono text-[var(--text-muted)] pt-1">
                 <span>30s–3600s schedules</span>
-                <span aria-hidden="true">·</span>
+                <span aria-hidden="true" className="hidden sm:inline">·</span>
                 <span>Public target protection</span>
-                <span aria-hidden="true">·</span>
+                <span aria-hidden="true" className="hidden sm:inline">·</span>
                 <span>Signed release correlation</span>
               </div>
             </div>
 
-            <HeroPreview />
+            <TiltFrame maxDegrees={2}>
+              <HeroPreview />
+            </TiltFrame>
           </div>
         </section>
 
@@ -282,11 +281,11 @@ export function LandingPage({
                       </div>
                     </div>
 
-                    <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 overflow-hidden">
-                      <div className="px-4 py-2.5 text-xs font-mono font-medium text-[var(--text-primary)]">
+                    <div className="pt-4 border-t border-[var(--border-subtle)] space-y-1">
+                      <div className="text-xs font-mono font-medium text-[var(--text-primary)]">
                         {card.spec}
                       </div>
-                      <div className="px-4 py-2 border-t border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-muted)]">
+                      <div className="text-[11px] font-mono text-[var(--text-muted)]">
                         {card.meta}
                       </div>
                     </div>
@@ -446,7 +445,42 @@ export function LandingPage({
             </div>
           </div>
 
-          <div className="mt-12 pt-6 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
+          {/* Architectural dot-matrix LOOP wordmark signature */}
+          <div className="mt-12 pt-8 border-t border-[var(--border-subtle)] overflow-hidden" aria-hidden="true">
+            <svg
+              viewBox="0 0 640 78"
+              fill="none"
+              className="w-full max-w-[680px] h-auto text-slate-400 dark:text-slate-500"
+            >
+              <defs>
+                <pattern id="loop-footer-dots" width="7" height="7" patternUnits="userSpaceOnUse">
+                  <circle cx="2.5" cy="2.5" r="1.85" fill="currentColor" />
+                </pattern>
+                <linearGradient id="loop-footer-fade" x1="308" y1="0" x2="636" y2="0" gradientUnits="userSpaceOnUse">
+                  <stop offset="0%" stopColor="var(--accent-signal)" stopOpacity="0.65" />
+                  <stop offset="100%" stopColor="currentColor" stopOpacity="0.15" />
+                </linearGradient>
+              </defs>
+              <text
+                x="0"
+                y="62"
+                fontFamily="Plus Jakarta Sans, system-ui, sans-serif"
+                fontSize="74"
+                fontWeight="800"
+                letterSpacing="0.16em"
+                fill="url(#loop-footer-dots)"
+                opacity="0.95"
+              >
+                LOOP
+              </text>
+              <circle cx="272" cy="54" r="4" fill="var(--accent-signal)" opacity="0.8" />
+              <circle cx="286" cy="54" r="4" fill="var(--accent-signal)" opacity="0.52" />
+              <circle cx="300" cy="54" r="4" fill="var(--accent-signal)" opacity="0.28" />
+              <line x1="316" y1="54" x2="636" y2="54" stroke="url(#loop-footer-fade)" strokeWidth="1.5" strokeDasharray="3 6" strokeLinecap="round" />
+            </svg>
+          </div>
+
+          <div className="mt-6 pt-5 border-t border-[var(--border-subtle)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs text-[var(--text-muted)]">
             <span>© {new Date().getFullYear()} Loop. All preview widgets labeled as sample data.</span>
             <span>Uptime monitoring &amp; deployment intelligence</span>
           </div>

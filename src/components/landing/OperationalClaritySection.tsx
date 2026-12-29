@@ -4,8 +4,8 @@ import {
   ArrowRight,
   Check,
   GitCommitHorizontal,
+  Scale,
   ShieldCheck,
-  Sparkles,
   X,
 } from 'lucide-react';
 import { cn } from '../ui';
@@ -122,7 +122,7 @@ const WORKFLOWS: ClarityWorkflow[] = [
     id: 'honest-math',
     label: 'Honest uptime reporting',
     headline: 'Real recorded availability without padding',
-    icon: Sparkles,
+    icon: Scale,
     withoutLoop: 'Paused intervals get smoothed into artificial 100% uptime averages.',
     withLoop: 'Uptime is calculated strictly from recorded checks with unrecorded gaps clearly marked.',
     traceTitle: '24h availability calculation',
@@ -254,32 +254,32 @@ export function OperationalClaritySection() {
             </div>
           </div>
 
-          {/* High-Contrast Visual Trace Panel */}
-          <div className="rounded-xl border border-[#222938] bg-[#0E131D] text-[#E2E8F0] overflow-hidden">
-            <div className="px-4 py-2.5 border-b border-[#222938] flex items-center justify-between gap-3 text-xs font-mono">
-              <span className="text-[#94A3B8]">{active.traceTitle}</span>
-              <span className="text-[#34D399]">{active.traceBadge}</span>
+          {/* Theme-aware Visual Execution Trace Panel */}
+          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 overflow-hidden">
+            <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/80 flex items-center justify-between gap-3 text-xs font-mono">
+              <span className="text-[var(--text-secondary)]">{active.traceTitle}</span>
+              <span className="font-medium text-[var(--status-up)]">{active.traceBadge}</span>
             </div>
 
-            <div className="divide-y divide-[#1E2534]">
+            <div className="divide-y divide-[var(--border-subtle)]">
               {active.events.map((ev, idx) => (
                 <div
                   key={ev.step}
                   className="px-4 py-3 flex items-center justify-between gap-4 text-xs"
                 >
                   <div className="flex items-start gap-3 min-w-0">
-                    <span className="font-mono text-[11px] text-[#64748B] tabular-nums pt-0.5 shrink-0">
+                    <span className="font-mono text-[11px] text-[var(--text-muted)] tabular-nums pt-0.5 shrink-0">
                       0{idx + 1}
                     </span>
                     <div className="min-w-0 space-y-0.5">
-                      <p className="font-medium text-[#F8FAFC] truncate">{ev.step}</p>
-                      <p className="text-[#94A3B8] truncate">{ev.detail}</p>
+                      <p className="font-medium text-[var(--text-primary)] truncate">{ev.step}</p>
+                      <p className="text-[var(--text-secondary)] truncate">{ev.detail}</p>
                     </div>
                   </div>
                   <span
                     className={cn(
                       'font-mono text-[11px] font-medium whitespace-nowrap shrink-0',
-                      ev.ok ? 'text-[#34D399]' : 'text-[#FBBF24]'
+                      ev.ok ? 'text-[var(--status-up)]' : 'text-[var(--status-degraded)]'
                     )}
                   >
                     {ev.result}

@@ -22,7 +22,7 @@ const variantClasses: Record<ButtonVariant, string> = {
   ghost:
     'bg-transparent text-[var(--text-secondary)] border border-transparent hover:bg-[var(--surface-subtle)] hover:text-[var(--text-primary)]',
   destructive:
-    'bg-[var(--status-down-solid)] text-white border border-transparent hover:opacity-90 shadow-[var(--shadow-xs)]',
+    'bg-[var(--btn-destructive-bg)] text-[var(--btn-destructive-fg)] border border-transparent hover:bg-[var(--btn-destructive-hover)] shadow-[var(--shadow-xs)]',
 };
 
 const sizeClasses: Record<ButtonSize, string> = {

@@ -10,7 +10,7 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { AvailabilityStrip, cn, StatusLabel } from '../ui';
+import { AvailabilityStrip, CHART_THEME, cn, StatusLabel } from '../ui';
 import {
   SAMPLE_ACTIVITY,
   SAMPLE_BUCKETS_API,
@@ -65,22 +65,21 @@ export function HeroPreview() {
       className="rounded-2xl border border-[var(--border-default)] bg-[var(--surface-elevated)] shadow-[var(--shadow-md)] overflow-hidden"
       aria-label="Interactive illustrative Loop monitoring workspace preview"
     >
-      {/* Architectural Workspace Window Bar */}
+      {/* Architectural Workspace Header Bar */}
       <div className="px-4 sm:px-5 py-3 border-b border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 min-w-0">
-          <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
-            <span className="w-2.5 h-2.5 rounded-full bg-[var(--border-default)]" />
-            <span className="w-2.5 h-2.5 rounded-full bg-[var(--border-default)]" />
-            <span className="w-2.5 h-2.5 rounded-full bg-[var(--border-default)]" />
-          </div>
-          <span className="text-xs font-medium text-[var(--text-secondary)] truncate">
-            Workspace · {selectedService.name}
+        <div className="flex items-center gap-2 min-w-0 font-mono text-xs">
+          <span className="font-semibold text-[var(--text-primary)] truncate">
+            {selectedService.name}
+          </span>
+          <span aria-hidden="true" className="text-[var(--text-muted)]">·</span>
+          <span className="text-[var(--text-muted)] truncate">
+            loop-workspace
+          </span>
+          <span aria-hidden="true" className="hidden sm:inline text-[var(--text-muted)]">·</span>
+          <span className="hidden sm:inline text-[var(--accent-signal)]">
+            sample data
           </span>
         </div>
-
-        <span className="hidden sm:inline-flex items-center rounded-md border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
-          loop-workspace · sample data
-        </span>
 
         <span className="font-mono text-[11px] text-[var(--text-muted)] shrink-0">
           Select a service to inspect
@@ -202,13 +201,7 @@ export function HeroPreview() {
                     strokeOpacity={0.7}
                   />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--chart-tooltip-bg)',
-                      borderColor: 'var(--chart-tooltip-border)',
-                      color: 'var(--chart-tooltip-text)',
-                      borderRadius: '0.5rem',
-                      fontSize: '0.75rem',
-                    }}
+                    contentStyle={CHART_THEME.tooltipStyle}
                     formatter={(value) => [`${String(value)} ms`, 'Latency']}
                   />
                   <Area

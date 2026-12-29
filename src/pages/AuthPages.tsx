@@ -151,7 +151,7 @@ export function AuthPage({
 
       <div className="flex min-h-screen flex-col">
         {/* Top bar (logo visible on mobile/tablet; theme toggle always available) */}
-        <header className="flex h-16 shrink-0 items-center justify-between px-4 sm:px-8">
+        <header className="flex h-14 shrink-0 items-center justify-between px-4 sm:px-8">
           <button
             type="button"
             onClick={() => onNavigate('/')}
@@ -177,11 +177,11 @@ export function AuthPage({
           </Button>
         </header>
 
-        <main id="main-content" tabIndex={-1} className="flex flex-1 items-center justify-center px-4 pb-8 pt-1 sm:px-8 focus:outline-none">
+        <main id="main-content" tabIndex={-1} className="flex flex-1 items-center justify-center px-4 pb-6 pt-1 sm:px-8 focus:outline-none">
           <div className="w-full max-w-[440px]">
             <div className={cn(
               'rounded-[var(--radius-xl)] border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[var(--shadow-sm)]',
-              isRegister ? 'p-5 sm:p-7' : 'p-6 sm:p-8'
+              isRegister ? 'p-5 sm:p-6' : 'p-6 sm:p-8'
             )}>
               <div className="space-y-1.5">
                 <h1 className="font-display text-2xl font-semibold tracking-tight text-[var(--text-primary)]">
@@ -244,18 +244,18 @@ export function AuthPage({
               </div>
 
               <div
-                className={cn('relative flex items-center', isRegister ? 'my-4' : 'my-6')}
+                className={cn('relative flex items-center', isRegister ? 'my-3' : 'my-6')}
                 role="separator"
                 aria-label="or"
               >
                 <div className="flex-1 border-t border-[var(--border-default)]" />
-                <span className="px-3 text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                <span className="px-3 text-xs font-medium text-[var(--text-muted)]">
                   or
                 </span>
                 <div className="flex-1 border-t border-[var(--border-default)]" />
               </div>
 
-              <form onSubmit={handleSubmit} className={isRegister ? 'space-y-3' : 'space-y-4'} noValidate>
+              <form onSubmit={handleSubmit} className={isRegister ? 'space-y-2.5' : 'space-y-4'} noValidate>
                 {isRegister ? (
                   <Input
                     id="auth-fullname"

@@ -259,7 +259,7 @@ export function WorkspaceLayout({
         {sections.map((section) => (
           <div key={section.id} className="space-y-1">
             {!isCompact ? (
-              <p className="px-2.5 pb-1 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              <p className="px-2.5 pb-1 text-xs font-medium text-[var(--text-muted)]">
                 {section.label}
               </p>
             ) : (
@@ -285,7 +285,13 @@ export function WorkspaceLayout({
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--surface-subtle)]'
                   )}
                 >
-                  <Icon className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <Icon
+                    className={cn(
+                      'w-4 h-4 shrink-0',
+                      active && 'text-[var(--accent-signal)]'
+                    )}
+                    aria-hidden="true"
+                  />
                   {!isCompact ? <span className="truncate">{item.label}</span> : null}
                 </button>
               );

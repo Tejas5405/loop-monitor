@@ -84,3 +84,11 @@ export {
   formatRelative,
   formatDuration,
 } from './format';
+export { CHART_THEME } from './chartTheme';
+export {
+  TiltFrame,
+  SpotlightCard,
+  type TiltFrameProps,
+  type SpotlightCardProps,
+} from './MotionEffects';
+

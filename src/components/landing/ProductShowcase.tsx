@@ -15,6 +15,7 @@ import {
   Button,
   Card,
   CardContent,
+  CHART_THEME,
   cn,
   StatusLabel,
   Table,
@@ -65,9 +66,9 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
         </p>
       </div>
 
-      <Tabs defaultValue="dashboard" variant="pill">
-        <div className="flex justify-center">
-          <TabsList label="Product workspace views" className="max-w-full justify-center">
+      <Tabs defaultValue="dashboard" variant="underline">
+        <div className="flex justify-center border-b border-[var(--border-subtle)]">
+          <TabsList label="Product workspace views" className="max-w-full justify-center border-b-0">
             <TabsTrigger value="dashboard">Overview</TabsTrigger>
             <TabsTrigger value="monitors">Monitors</TabsTrigger>
             <TabsTrigger value="incidents">Incidents</TabsTrigger>
@@ -138,13 +139,7 @@ export function ProductShowcase({ onNavigate, publicStatusCount = 0 }: ProductSh
                         strokeOpacity={0.7}
                       />
                       <Tooltip
-                        contentStyle={{
-                          backgroundColor: 'var(--chart-tooltip-bg)',
-                          borderColor: 'var(--chart-tooltip-border)',
-                          color: 'var(--chart-tooltip-text)',
-                          borderRadius: '0.5rem',
-                          fontSize: '0.75rem',
-                        }}
+                        contentStyle={CHART_THEME.tooltipStyle}
                         formatter={(value) => [`${String(value)} ms`, 'Latency']}
                       />
                       <Area

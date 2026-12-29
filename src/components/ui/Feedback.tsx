@@ -66,25 +66,38 @@ export function DashboardSkeleton() {
         <ShimmerBar className="h-10 w-56 rounded-[var(--radius-md)]" />
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-4">
-        {Array.from({ length: 6 }).map((_, idx) => (
-          <div
-            key={idx}
-            className="h-28 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-4 flex flex-col justify-between"
-          >
+      <div className="rounded-[var(--radius-xl)] border border-[var(--border-subtle)] bg-[var(--surface-elevated)] overflow-hidden grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-[var(--border-subtle)]">
+        {Array.from({ length: 5 }).map((_, idx) => (
+          <div key={idx} className="p-4 sm:p-5 flex flex-col justify-between gap-3">
             <ShimmerBar className="h-3 w-20" />
             <div className="space-y-2">
-              <ShimmerBar className="h-6 w-14" />
+              <ShimmerBar className="h-7 w-16" />
               <ShimmerBar className="h-2.5 w-24" />
             </div>
           </div>
         ))}
       </div>
 
-      <div className="rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5 space-y-4">
-        <ShimmerBar className="h-5 w-56" />
-        <ShimmerBar className="h-6 w-full rounded-[var(--radius-md)]" />
-        <ShimmerBar className="h-[220px] w-full rounded-[var(--radius-md)]" />
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-8 rounded-[var(--radius-xl)] border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5 space-y-4">
+          <div className="flex items-center justify-between">
+            <ShimmerBar className="h-5 w-48" />
+            <ShimmerBar className="h-4 w-24" />
+          </div>
+          <ShimmerBar className="h-[240px] w-full rounded-[var(--radius-md)]" />
+        </div>
+        <div className="lg:col-span-4 rounded-[var(--radius-xl)] border border-[var(--border-subtle)] bg-[var(--surface-elevated)] p-5 space-y-3">
+          <ShimmerBar className="h-5 w-36" />
+          {Array.from({ length: 4 }).map((_, idx) => (
+            <div key={idx} className="py-2 flex items-center justify-between gap-3 border-b border-[var(--border-subtle)] last:border-0">
+              <div className="space-y-1.5 flex-1">
+                <ShimmerBar className="h-3.5 w-32" />
+                <ShimmerBar className="h-2.5 w-20" />
+              </div>
+              <ShimmerBar className="h-3.5 w-12" />
+            </div>
+          ))}
+        </div>
       </div>
 
       <SkeletonRows rows={4} />

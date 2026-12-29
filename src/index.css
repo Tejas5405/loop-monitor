@@ -85,6 +85,14 @@
   --status-muted-bg: #F1F5F9;
   --status-muted-border: #E2E8F0;
 
+  /* Action Button Contrast Tokens (WCAG 2.2 AA verified) */
+  --btn-destructive-bg: #B91C1C;
+  --btn-destructive-hover: #991B1B;
+  --btn-destructive-fg: #FFFFFF;
+  --btn-warning-bg: #B45309;
+  --btn-warning-hover: #92400E;
+  --btn-warning-fg: #FFFFFF;
+
   /* Spacing & Radius Scale (Architectural precision, zero bubble pills) */
   --space-1: 0.25rem;
   --space-2: 0.5rem;
@@ -213,6 +221,14 @@
   --status-muted-bg: rgba(148, 163, 184, 0.10);
   --status-muted-border: #334155;
 
+  /* Action Button Contrast Tokens (WCAG 2.2 AA verified) */
+  --btn-destructive-bg: #DC2626;
+  --btn-destructive-hover: #B91C1C;
+  --btn-destructive-fg: #FFFFFF;
+  --btn-warning-bg: #F59E0B;
+  --btn-warning-hover: #FBBF24;
+  --btn-warning-fg: #0F172A;
+
   /* Shadows */
   --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.45);
   --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.50), 0 1px 2px rgba(0, 0, 0, 0.36);
@@ -314,6 +330,44 @@
     linear-gradient(to right, rgba(148, 163, 184, 0.035) 1px, transparent 1px),
     linear-gradient(to bottom, rgba(148, 163, 184, 0.035) 1px, transparent 1px);
   background-size: 44px 44px;
+}
+
+/* Subtle non-operational cobalt spotlight sheen for landing showcase cards */
+.loop-spotlight-card {
+  position: relative;
+  overflow: hidden;
+}
+
+.loop-spotlight-card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--duration-base) var(--ease-standard);
+  background: radial-gradient(
+    420px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(37, 99, 235, 0.08),
+    transparent 65%
+  );
+  z-index: 0;
+}
+
+.dark .loop-spotlight-card::before {
+  background: radial-gradient(
+    420px circle at var(--spot-x, 50%) var(--spot-y, 50%),
+    rgba(96, 165, 250, 0.12),
+    transparent 65%
+  );
+}
+
+.loop-spotlight-card:hover::before {
+  opacity: 1;
+}
+
+.loop-spotlight-card > * {
+  position: relative;
+  z-index: 1;
 }
 
 /* Continuous right-to-left marquee for self-hosted engineering stack */

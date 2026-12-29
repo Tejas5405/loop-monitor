@@ -242,7 +242,7 @@ export function ConfirmDialog({
             onClick={onConfirm}
             className={
               variant === 'warning'
-                ? 'bg-[var(--status-degraded-solid)] text-white hover:opacity-90'
+                ? 'bg-[var(--btn-warning-bg)] text-[var(--btn-warning-fg)] hover:bg-[var(--btn-warning-hover)]'
                 : undefined
             }
           >

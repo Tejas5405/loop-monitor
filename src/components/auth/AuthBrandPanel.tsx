@@ -92,15 +92,15 @@ export function AuthBrandPanel({ onNavigate }: AuthBrandPanelProps) {
         </div>
       </div>
 
-      {/* Rebuilt Architectural Workspace Guarantees Ledger */}
-      <div className="mt-8 max-w-md overflow-hidden rounded-[var(--radius-lg)] border border-[var(--border-default)] bg-[var(--surface-elevated)] divide-y divide-[var(--border-subtle)]">
+      {/* Architectural Workspace Guarantees Ledger */}
+      <div className="mt-8 max-w-md border-t border-[var(--border-default)] pt-4 divide-y divide-[var(--border-subtle)]">
         {WORKSPACE_GUARANTEES.map((item) => (
-          <div key={item.index} className="flex items-baseline justify-between gap-4 px-4 py-2.5 text-xs">
+          <div key={item.index} className="flex items-baseline justify-between gap-4 py-2.5 text-xs">
             <div className="flex items-baseline gap-2.5 min-w-0">
               <span className="font-mono text-[11px] font-semibold text-[var(--accent-signal)] tabular-nums shrink-0">
                 {item.index}
               </span>
-              <span className="font-semibold text-[var(--text-primary)] truncate">
+              <span className="font-medium text-[var(--text-primary)] truncate">
                 {item.title}
               </span>
             </div>

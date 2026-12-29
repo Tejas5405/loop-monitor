@@ -20,6 +20,7 @@ data
 .vite
 public/assets/aistudio
 firebase-applet-config.json
+bun.lock
 infrastructure
 monitoring
 docs

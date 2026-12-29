@@ -7,6 +7,7 @@ import {
   Globe,
   ShieldCheck,
 } from 'lucide-react';
+import { SpotlightCard } from '../ui';
 
 const STAGGERED_PIPELINE = [
   { step: 'Validate URL', meta: 'HTTP / HTTPS only', indent: 'ml-0', final: false },
@@ -44,7 +45,7 @@ export function CapabilitiesBentoSection() {
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
         {/* 01 · Hero Bento Card (7 cols): Continuous Checks + Staggered Execution Pipeline */}
-        <article className="lg:col-span-7 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[var(--shadow-sm)] overflow-hidden flex flex-col justify-between">
+        <SpotlightCard className="lg:col-span-7 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[var(--shadow-sm)] overflow-hidden flex flex-col justify-between">
           <div className="p-6 sm:p-7 space-y-6">
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-1.5">
@@ -70,14 +71,14 @@ export function CapabilitiesBentoSection() {
                   key={node.step}
                   className={`${node.indent} rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-3 text-xs ${
                     node.final
-                      ? 'border-[var(--surface-inverse)] bg-[var(--surface-inverse)] text-[var(--text-inverse)]'
+                      ? 'border-[var(--status-up-border)] bg-[var(--status-up-bg)] text-[var(--text-primary)]'
                       : 'border-[var(--border-subtle)] bg-[var(--surface-subtle)]/65 text-[var(--text-primary)]'
                   }`}
                 >
                   <span className="inline-flex items-center gap-2 font-medium min-w-0 truncate">
                     {node.final ? (
                       <Check
-                        className="w-3.5 h-3.5 text-[var(--status-up-solid)] shrink-0"
+                        className="w-3.5 h-3.5 text-[var(--status-up)] shrink-0"
                         aria-hidden="true"
                       />
                     ) : (
@@ -89,7 +90,7 @@ export function CapabilitiesBentoSection() {
                   </span>
                   <span
                     className={`font-mono text-[11px] shrink-0 ${
-                      node.final ? 'opacity-85' : 'text-[var(--text-muted)]'
+                      node.final ? 'font-medium text-[var(--status-up)]' : 'text-[var(--text-muted)]'
                     }`}
                   >
                     {node.meta}
@@ -119,10 +120,10 @@ export function CapabilitiesBentoSection() {
               </dd>
             </div>
           </dl>
-        </article>
+        </SpotlightCard>
 
         {/* 02 · Bento Card (5 cols): Honest Uptime & Latency Math */}
-        <article className="lg:col-span-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[var(--shadow-sm)] p-6 sm:p-7 flex flex-col justify-between gap-6">
+        <SpotlightCard className="lg:col-span-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[var(--shadow-sm)] p-6 sm:p-7 flex flex-col justify-between gap-6">
           <div className="space-y-4">
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-1.5">
@@ -165,13 +166,13 @@ export function CapabilitiesBentoSection() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 px-4 py-3 font-mono text-xs text-[var(--text-secondary)] leading-relaxed break-words">
+          <div className="pt-4 border-t border-[var(--border-subtle)] font-mono text-xs text-[var(--text-secondary)] leading-relaxed break-words">
             uptime_pct = (passed_checks ÷ recorded_checks) × 100
           </div>
-        </article>
+        </SpotlightCard>
 
         {/* 03 · Bento Card (5 cols): Deduplicated Incidents & Alerts */}
-        <article className="lg:col-span-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[var(--shadow-sm)] p-6 sm:p-7 flex flex-col justify-between gap-6">
+        <SpotlightCard className="lg:col-span-5 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[var(--shadow-sm)] p-6 sm:p-7 flex flex-col justify-between gap-6">
           <div className="space-y-4">
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-1.5">
@@ -193,36 +194,36 @@ export function CapabilitiesBentoSection() {
               recording exact outage duration and recovery alerts.
             </p>
 
-            {/* Clean State Flow */}
-            <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/50 p-4 space-y-3">
-              <div className="grid grid-cols-3 gap-2 text-center">
-                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-2">
+            {/* Clean Hairline State Flow (flattened from nested bordered cards) */}
+            <div className="rounded-xl bg-[var(--surface-subtle)]/65 overflow-hidden">
+              <div className="grid grid-cols-3 divide-x divide-[var(--border-subtle)] text-center">
+                <div className="px-2.5 py-3">
                   <p className="text-xs font-semibold text-[var(--status-down)]">Active</p>
-                  <p className="font-mono text-[11px] text-[var(--text-muted)]">Deduplicated</p>
+                  <p className="font-mono text-[11px] text-[var(--text-muted)] mt-0.5">Deduplicated</p>
                 </div>
-                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-2">
+                <div className="px-2.5 py-3">
                   <p className="text-xs font-semibold text-[var(--status-degraded)]">Acked</p>
-                  <p className="font-mono text-[11px] text-[var(--text-muted)]">Owner noted</p>
+                  <p className="font-mono text-[11px] text-[var(--text-muted)] mt-0.5">Owner noted</p>
                 </div>
-                <div className="rounded-lg border border-[var(--border-subtle)] bg-[var(--surface-elevated)] px-2.5 py-2">
+                <div className="px-2.5 py-3">
                   <p className="text-xs font-semibold text-[var(--status-up)]">Resolved</p>
-                  <p className="font-mono text-[11px] text-[var(--text-muted)]">Auto-closed</p>
+                  <p className="font-mono text-[11px] text-[var(--text-muted)] mt-0.5">Auto-closed</p>
                 </div>
               </div>
-              <p className="font-mono text-[11px] text-center text-[var(--text-muted)]">
+              <p className="px-3 py-2 border-t border-[var(--border-subtle)] font-mono text-[11px] text-center text-[var(--text-muted)]">
                 Auto-resolve on recovery · Alert retry supported
               </p>
             </div>
           </div>
 
-          <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--surface-subtle)]/55 px-4 py-3 text-xs text-[var(--text-secondary)] flex items-center justify-between gap-3">
+          <div className="pt-4 border-t border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] flex items-center justify-between gap-3">
             <span>Threshold: 1–10 failures</span>
             <span className="font-mono text-[var(--text-muted)]">Single incident per outage</span>
           </div>
-        </article>
+        </SpotlightCard>
 
         {/* 04 · Bento Card (7 cols): High-Contrast Verification Console Preview */}
-        <article className="lg:col-span-7 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[var(--shadow-sm)] overflow-hidden flex flex-col justify-between">
+        <SpotlightCard className="lg:col-span-7 rounded-2xl border border-[var(--border-subtle)] bg-[var(--surface-elevated)] shadow-[var(--shadow-sm)] overflow-hidden flex flex-col justify-between">
           <div className="p-6 sm:p-7 space-y-5">
             <div className="flex items-start justify-between gap-4">
               <div className="space-y-1.5">
@@ -244,22 +245,17 @@ export function CapabilitiesBentoSection() {
               publish privacy-filtered status pages for customers.
             </p>
 
-            {/* Dark Verification Surface inspired by auth-scale */}
-            <div className="rounded-xl border border-[#222938] bg-[#0E131D] text-[#E2E8F0] overflow-hidden">
-              <div className="px-4 py-2.5 border-b border-[#222938] flex items-center justify-between text-xs font-mono">
-                <div className="flex items-center gap-1.5" aria-hidden="true">
-                  <span className="w-2 h-2 rounded-full bg-[#334155]" />
-                  <span className="w-2 h-2 rounded-full bg-[#334155]" />
-                  <span className="w-2 h-2 rounded-full bg-[#334155]" />
-                  <span className="ml-2 text-[#94A3B8]">Deployment &amp; status surface</span>
-                </div>
-                <span className="text-[#34D399] font-semibold">VERIFIED</span>
+            {/* Theme-aware Verification Surface (unboxed tonal panel, no fake dots) */}
+            <div className="rounded-xl bg-[var(--surface-subtle)]/65 overflow-hidden">
+              <div className="px-4 py-2.5 border-b border-[var(--border-subtle)] flex items-center justify-between text-xs font-mono">
+                <span className="text-[var(--text-secondary)]">Deployment &amp; status surface</span>
+                <span className="text-[var(--status-up)] font-semibold">Verified</span>
               </div>
               <ul className="px-4 py-3.5 space-y-2 text-xs">
                 {VERIFIED_SURFACE_CHECKS.map((item) => (
                   <li key={item} className="flex items-center gap-2.5">
-                    <Check className="w-3.5 h-3.5 text-[#34D399] shrink-0" aria-hidden="true" />
-                    <span className="text-[#E2E8F0]">{item}</span>
+                    <Check className="w-3.5 h-3.5 text-[var(--status-up)] shrink-0" aria-hidden="true" />
+                    <span className="text-[var(--text-primary)]">{item}</span>
                   </li>
                 ))}
               </ul>
@@ -273,7 +269,7 @@ export function CapabilitiesBentoSection() {
             </span>
             <span className="font-mono">Custom status URL</span>
           </div>
-        </article>
+        </SpotlightCard>
       </div>
     </div>
   );

@@ -1,11 +1,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildListFilterSearch,
   buildToastDedupeKey,
   classifyApiError,
   computeOnboardingSteps,
   getMonitorHealthState,
   isSafeToRetryMethod,
+  parseListFilterParams,
   parseRetryAfterSeconds,
   shouldSuppressToast,
   validateAccountFields,
@@ -283,3 +285,63 @@ describe('Form validators', () => {
     assert.ok(authErrs.statusPageSlug);
   });
 });
+
+describe('URL list filter query parameter sync', () => {
+  const MONITOR_STATUSES = ['all', 'up', 'issues', 'paused'] as const;
+  const MONITOR_SORTS = ['name', 'status', 'uptime', 'latency', 'lastChecked'] as const;
+
+  it('parses valid params, trims length, and falls back for unknown values', () => {
+    assert.deepEqual(
+      parseListFilterParams('?q=api&status=issues&sort=latency', {
+        allowedStatuses: MONITOR_STATUSES,
+        defaultStatus: 'all',
+        allowedSorts: MONITOR_SORTS,
+        defaultSort: 'name',
+      }),
+      { q: 'api', status: 'issues', sort: 'latency' }
+    );
+
+    assert.deepEqual(
+      parseListFilterParams('?q=foo&status=bogus&sort=unknown', {
+        allowedStatuses: MONITOR_STATUSES,
+        defaultStatus: 'all',
+        allowedSorts: MONITOR_SORTS,
+        defaultSort: 'name',
+      }),
+      { q: 'foo', status: 'all', sort: 'name' }
+    );
+
+    const longQuery = 'x'.repeat(200);
+    assert.equal(
+      parseListFilterParams(`?q=${longQuery}`, {
+        allowedStatuses: ['all', 'active', 'acknowledged', 'resolved'] as const,
+        defaultStatus: 'all',
+      }).q.length,
+      120
+    );
+  });
+
+  it('omits defaults when serializing back to a query string', () => {
+    assert.equal(
+      buildListFilterSearch(
+        { q: '   ', status: 'all', sort: 'name' },
+        { status: 'all', sort: 'name' }
+      ),
+      ''
+    );
+
+    assert.equal(
+      buildListFilterSearch(
+        { q: ' checkout ', status: 'issues', sort: 'latency' },
+        { status: 'all', sort: 'name' }
+      ),
+      '?q=checkout&status=issues&sort=latency'
+    );
+
+    assert.equal(
+      buildListFilterSearch({ q: 'db', status: 'active' }, { status: 'all' }),
+      '?q=db&status=active'
+    );
+  });
+});
+

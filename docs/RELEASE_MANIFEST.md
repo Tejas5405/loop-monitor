@@ -23,15 +23,15 @@ This manifest lists the canonical files included in a clean `loop-monitor` hando
 - `server/config.ts` — Fail-fast startup configuration validator
 - `server/db.ts`, `server/db-types.ts`, `server/db-postgres.ts`, `server/db-sqlite.ts` — Explicit DB adapters
 - `server/migrate.ts`, `server/migrations.ts` — Advisory-locked PostgreSQL migration runner
-- `server/auth.ts`, `server/ssrf.ts`, `server/webhook.ts`, `server/analytics.ts`, `server/notifications.ts`, `server/metrics.ts`, `server/openapi.ts`
-- `migrations/001_initial_postgres.sql`, `migrations/002_hardening_indexes.sql`
+- `server/auth.ts`, `server/google-auth.ts`, `server/google-auth-service.ts`, `server/ssrf.ts`, `server/webhook.ts`, `server/analytics.ts`, `server/notifications.ts`, `server/metrics.ts`, `server/openapi.ts`
+- `migrations/001_initial_postgres.sql`, `migrations/002_hardening_indexes.sql`, `migrations/003_user_identities.sql`
 - `src/` — React 19 + TypeScript + Tailwind CSS + Recharts frontend
 
 ## Automation Scripts & Tests
 - `scripts/setup.mjs` — Cross-platform `npm run setup`
 - `scripts/doctor.mjs` — Cross-platform `npm run doctor`
 - `scripts/smoke.mjs` — Live stack `npm run smoke`
-- `server/ssrf.test.ts`, `server/analytics.test.ts`, `server/webhook.test.ts`, `server/auth.test.ts`, `server/engine.test.ts`, `server/config.test.ts`
+- `server/ssrf.test.ts`, `server/analytics.test.ts`, `server/webhook.test.ts`, `server/auth.test.ts`, `server/google-auth.test.ts`, `server/engine.test.ts`, `server/config.test.ts`, `server/security.test.ts`, `src/utils/ux.test.ts`
 - `server/postgres.integration.test.ts` — 17-test PostgreSQL 16 integration suite
 
 ## Observability, CI/CD & Cloud IaC
@@ -43,20 +43,12 @@ This manifest lists the canonical files included in a clean `loop-monitor` hando
 - `infrastructure/terraform/environments/dev.tfvars.example`, `prod.tfvars.example`
 
 ## Documentation (`docs/`)
-- `docs/VS_CODE_SETUP.md`
-- `docs/ZIP_EXPORT_GUIDE.md`
-- `docs/ENVIRONMENT_VARIABLES.md`
-- `docs/LOCAL_DEVELOPMENT.md`
-- `docs/PRODUCTION_DEPLOYMENT.md`
-- `docs/RELEASE_CHECKLIST.md`
-- `docs/TROUBLESHOOTING.md`
-- `docs/RELEASE_MANIFEST.md`
-- `docs/ARCHITECTURE.md`
-- `docs/API_DOCUMENTATION.md`
-- `docs/MODEL_AND_DATA_FLOW.md`
-- `docs/DEPLOYMENT.md`
-- `docs/COST_ESTIMATION.md`
+- `docs/LOCAL_SETUP.md`, `docs/VS_CODE_SETUP.md`, `docs/ZIP_EXPORT_GUIDE.md`
+- `docs/ENVIRONMENT_VARIABLES.md`, `docs/GOOGLE_AUTH_SETUP.md`, `docs/LOCAL_DEVELOPMENT.md`
+- `docs/PRODUCTION_DEPLOYMENT.md`, `docs/RELEASE_CHECKLIST.md`, `docs/TROUBLESHOOTING.md`, `docs/RELEASE_MANIFEST.md`
+- `docs/ARCHITECTURE.md`, `docs/API_DOCUMENTATION.md`, `docs/MODEL_AND_DATA_FLOW.md`, `docs/DEPLOYMENT.md`, `docs/COST_ESTIMATION.md`
+- `docs/ACCESSIBILITY.md`, `docs/PERFORMANCE.md`, `docs/RESPONSIVE_TESTING.md`, `docs/UI_QA.md`, `docs/REFERENCE_THEME_AUDIT.md`
 - `docs/adr/001-ssrf-protection.md`
 
 ## Excluded From Clean Distribution
-`.env`, `.env.local`, `node_modules/`, `dist/`, `data/`, `*.sqlite*`, `*.tfstate*`, `*.tfvars`, `.terraform/`, `.playwright-cli/`, `.aistudio/`, `public/assets/aistudio/`, `*.zip`, real credentials/keys.
+`.env`, `.env.local`, `node_modules/`, `dist/`, `data/`, `*.sqlite*`, `*.tfstate*`, `*.tfvars`, `.terraform/`, `.playwright-cli/`, `.aistudio/`, `public/assets/aistudio/`, `firebase-applet-config.json`, `bun.lock`, `*.tmp`, `*.zip`, real credentials/keys.

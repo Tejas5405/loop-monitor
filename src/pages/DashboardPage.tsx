@@ -29,6 +29,7 @@ import {
   CardDescription,
   CardHeader,
   CardTitle,
+  CHART_THEME,
   cn,
   DashboardSkeleton,
   ErrorPanel,
@@ -114,6 +115,7 @@ export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: Dashbo
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [addingStarter, setAddingStarter] = useState(false);
+  const [lastUpdatedAt, setLastUpdatedAt] = useState<number | null>(null);
   const [errorObj, setErrorObj] = useState<unknown>(null);
   const [period, setPeriod] = useState<StatsPeriod>('24h');
   const [guideForceOpen, setGuideForceOpen] = useState(false);
@@ -146,6 +148,7 @@ export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: Dashbo
       ]);
       setData(payload);
       setNotificationsCount(notifRes.notifications.length);
+      setLastUpdatedAt(Date.now());
       setErrorObj(null);
     } catch (err) {
       setErrorObj(err);
@@ -277,12 +280,10 @@ export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: Dashbo
   const showChecklist =
     guideForceOpen || (!guideDismissed && !allOnboardingComplete && data.monitorsCount > 0);
 
-  const chartGrid = theme === 'dark' ? '#1E2534' : '#ECEEF2';
-  const chartTick = theme === 'dark' ? '#94A3B8' : '#526075';
-  const chartStroke = theme === 'dark' ? '#60A5FA' : '#2563EB';
-  const tooltipBg = theme === 'dark' ? '#111622' : '#FFFFFF';
-  const tooltipBorder = theme === 'dark' ? '#313B4F' : '#D2D6E0';
-  const tooltipText = theme === 'dark' ? '#F8FAFC' : '#0F172A';
+  const chartGrid = CHART_THEME.grid;
+  const chartTick = CHART_THEME.tick;
+  const chartStroke = CHART_THEME.secondary;
+  void theme;
 
   const totalCount = Math.max(1, data.monitorsCount);
   const upPct = Math.round((data.statusBreakdown.up / totalCount) * 100);
@@ -301,6 +302,14 @@ export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: Dashbo
         description="Monitor the health and reliability of your services from real outbound HTTP checks."
         actions={
           <>
+            {lastUpdatedAt ? (
+              <span
+                className="hidden sm:inline font-mono text-xs text-[var(--text-muted)] tabular-nums"
+                title={`Last synced ${new Date(lastUpdatedAt).toLocaleTimeString()}`}
+              >
+                Updated {formatRelative(lastUpdatedAt)}
+              </span>
+            ) : null}
             <Button
               variant="outline"
               size="sm"
@@ -651,13 +660,7 @@ export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: Dashbo
                             width={54}
                           />
                           <Tooltip
-                            contentStyle={{
-                              backgroundColor: tooltipBg,
-                              borderColor: tooltipBorder,
-                              color: tooltipText,
-                              borderRadius: '8px',
-                              fontSize: '12px',
-                            }}
+                            contentStyle={CHART_THEME.tooltipStyle}
                           />
                           <Area
                             type="monotone"
@@ -764,7 +767,7 @@ export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: Dashbo
                 {/* Slowest / Quick Inspect Footer */}
                 {slowestMonitor ? (
                   <div className="pt-4 border-t border-[var(--border-subtle)] space-y-2">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                    <p className="text-xs font-medium text-[var(--text-muted)]">
                       Highest recorded latency
                     </p>
                     <button

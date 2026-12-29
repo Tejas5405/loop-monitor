@@ -57,7 +57,7 @@ export function TableHead({ align = 'left', className, scope = 'col', ...props }
     <th
       scope={scope}
       className={cn(
-        'h-10 px-4 text-xs font-semibold uppercase tracking-wide text-[var(--text-muted)] whitespace-nowrap',
+        'h-10 px-4 text-xs font-medium text-[var(--text-muted)] whitespace-nowrap',
         align === 'right' && 'text-right',
         align === 'center' && 'text-center',
         className
