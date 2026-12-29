@@ -109,13 +109,20 @@ class MonitorWorker:
         asyncio.set_event_loop(loop)
         self._stop = asyncio.Event()
 
-        def handle_signal(signum, frame):
+        def handle_signal():
             print("[worker] SIGTERM received, requesting shutdown", file=sys.stderr, flush=True)
             self._stop_event.set()
-            loop.call_soon_threadsafe(self._request_shutdown)
+            self._request_shutdown()
 
-        signal.signal(signal.SIGTERM, handle_signal)
-        signal.signal(signal.SIGINT, handle_signal)
+        try:
+            loop.add_signal_handler(signal.SIGTERM, handle_signal)
+            loop.add_signal_handler(signal.SIGINT, handle_signal)
+        except NotImplementedError:
+            # Fallback for platforms without add_signal_handler (e.g. Windows)
+            def _fallback(signum, frame):
+                loop.call_soon_threadsafe(handle_signal)
+            signal.signal(signal.SIGTERM, _fallback)
+            signal.signal(signal.SIGINT, _fallback)
 
         heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
         heartbeat.start()
