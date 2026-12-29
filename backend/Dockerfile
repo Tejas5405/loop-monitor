@@ -6,7 +6,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential libpq-dev && \
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential libpq-dev tini && \
     rm -rf /var/lib/apt/lists/*
 
 # Install uv
@@ -39,7 +39,7 @@ RUN groupadd -r pulse && useradd -r -g pulse -d /app -s /sbin/nologin pulse && \
     chown -R pulse:pulse /app
 USER pulse
 
-ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/entrypoint.sh"]
 
 EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
