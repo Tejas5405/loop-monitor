@@ -6,7 +6,7 @@ WORKDIR /app
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
 
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential libpq-dev tini && \
+RUN apt-get update && apt-get install -y --no-install-recommends build-essential libpq-dev && \
     rm -rf /var/lib/apt/lists/*
 
 # Install uv
@@ -33,6 +33,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends dumb-init && \
 
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
+
+RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
 
 # Non-root user
 RUN groupadd -r pulse && useradd -r -g pulse -d /app -s /sbin/nologin pulse && \
