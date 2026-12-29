@@ -110,6 +110,8 @@ class MonitorWorker:
         self._stop = asyncio.Event()
 
         def handle_signal(signum, frame):
+            print("[worker] SIGTERM received, requesting shutdown", file=sys.stderr, flush=True)
+            self._stop_event.set()
             loop.call_soon_threadsafe(self._request_shutdown)
 
         signal.signal(signal.SIGTERM, handle_signal)
@@ -135,7 +137,7 @@ class MonitorWorker:
             print("[worker] run() exiting", flush=True)
 
     async def _run_loop(self) -> None:
-        while not self._stop.is_set():
+        while not self._stop.is_set() and not self._stop_event.is_set():
             try:
                 await self._tick()
             except Exception:  # noqa: BLE001
@@ -179,7 +181,7 @@ class MonitorWorker:
             return int(session.exec(statement).one())
 
     async def _tick(self) -> None:
-        while not self._stop.is_set():
+        while not self._stop.is_set() and not self._stop_event.is_set():
             available = self.concurrency - self._active_jobs
             if available <= 0:
                 try:
