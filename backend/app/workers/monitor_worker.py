@@ -72,7 +72,69 @@ class MonitorWorker:
         self._active_jobs = 0
         self._queued = 0
 
+        # Graceful shutdown state machine.
+        #   RUNNING    - normal claim/check/publish loop
+        #   STOP_REQUESTED - signal received; stop claiming new monitors
+        #   DRAINING   - in-flight checks completing; no new claims
+        #   STOPPED    - drain complete; process exiting
+        #   FORCED_TERMINATION - drain timeout exceeded; yielding to stopTimeout
+        self._shutdown_state: str = "RUNNING"
+        self._drain_timeout: int = settings.worker_drain_timeout_seconds
+        self._stop = asyncio.Event()
+        self._stop_event = threading.Event()
+        self._drain_tasks: set[asyncio.Task] = set()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._forced_termination = False
+
+    def _request_shutdown(self) -> None:
+        """Request graceful shutdown.
+
+        Safe to call from the main-thread signal handler or from tests. The
+        asyncio event is updated through ``call_soon_threadsafe`` so the loop
+        wakes up even when the signal arrives while it is blocked in epoll.
+        """
+        if self._shutdown_state == "RUNNING":
+            self._shutdown_state = "STOP_REQUESTED"
+        self._stop_event.set()
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(self._stop.set)
+            except RuntimeError:
+                self._stop.set()
+        else:
+            self._stop.set()
+        print(
+            f"[worker] shutdown requested (id={self.worker_id}); shutdown state={self._shutdown_state}",
+            file=sys.stderr,
+            flush=True,
+        )
+
+    def _install_signal_handlers(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Register SIGTERM/SIGINT handlers on the loop's main thread.
+
+        ``signal.signal`` is used (rather than ``loop.add_signal_handler``) so
+        the handler is delivered reliably regardless of which process is PID 1.
+        The worker must be in the foreground (entrypoint uses ``exec``) so the
+        kernel delivers the container's SIGTERM to this process directly.
+        """
+        self._loop = loop
+
+        def _handle_signal(signum: int, frame: object) -> None:
+            self._request_shutdown()
+
+        try:
+            signal.signal(signal.SIGTERM, _handle_signal)
+            signal.signal(signal.SIGINT, _handle_signal)
+        except ValueError:
+            print(
+                "[worker] warning: cannot install signal handlers outside the main thread",
+                file=sys.stderr,
+                flush=True,
+            )
+
     def run(self) -> None:
+        print(f"[worker] run() started (id={self.worker_id})", file=sys.stderr, flush=True)
         self._running = True
         worker_up.set(1)
 
@@ -83,33 +145,64 @@ class MonitorWorker:
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
-        stop = asyncio.Event()
+        self._loop = loop
+        self._stop = asyncio.Event()
+        self._stop_event.clear()
 
-        def handle_signal(signum, frame):
-            stop.set()
-
-        signal.signal(signal.SIGTERM, handle_signal)
-        signal.signal(signal.SIGINT, handle_signal)
+        self._install_signal_handlers(loop)
 
         heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
         heartbeat.start()
 
         try:
-            loop.run_until_complete(self._run_loop(stop))
+            loop.run_until_complete(self._run_loop())
         finally:
+            print("[worker] run_loop done, shutting down", flush=True)
             worker_up.set(0)
             loop.close()
-
-    async def _run_loop(self, stop: asyncio.Event) -> None:
-        while not stop.is_set():
+            # Stop the heartbeat thread and write a final heartbeat so
+            # observability reflects the orderly shutdown.
+            self._stop_event.set()
+            heartbeat.join(timeout=5)
+            final_status = "forced_termination" if self._forced_termination else "stopped"
             try:
-                await self._tick(stop)
+                self._write_heartbeat(status=final_status)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[worker] final heartbeat error: {exc}", file=sys.stderr)
+            print(f"[worker] run() exiting ({final_status})", flush=True)
+
+    async def _run_loop(self) -> None:
+        while not self._stop.is_set() and not self._stop_event.is_set():
+            try:
+                await self._tick()
             except Exception:  # noqa: BLE001
                 traceback.print_exc()
             try:
-                await asyncio.wait_for(stop.wait(), timeout=self.poll_interval)
+                await asyncio.wait_for(self._stop.wait(), timeout=self.poll_interval)
             except TimeoutError:
                 pass
+
+        # Drain phase: stop accepting new claims, let in-flight jobs finish.
+        self._shutdown_state = "DRAINING"
+        print(f"[worker] drain start (in_flight={len(self._drain_tasks)})", flush=True)
+        if self._drain_tasks:
+            try:
+                await asyncio.wait_for(
+                    asyncio.gather(*self._drain_tasks, return_exceptions=True),
+                    timeout=self._drain_timeout,
+                )
+            except TimeoutError:
+                self._forced_termination = True
+                self._shutdown_state = "FORCED_TERMINATION"
+                print(
+                    f"[worker] drain timed out after {self._drain_timeout}s; "
+                    "leaving leases to expire instead of releasing them mid-check",
+                    flush=True,
+                )
+                return
+        self._shutdown_state = "STOPPED"
+        print("[worker] drain complete", flush=True)
+        self._release_own_leases()
 
     def _update_monitor_gauges(self) -> None:
         total_statement = select(func.count(Monitor.id))
@@ -127,12 +220,19 @@ class MonitorWorker:
         with Session(engine) as session:
             return int(session.exec(statement).one())
 
-    async def _tick(self, stop: asyncio.Event) -> None:
-        while not stop.is_set():
+    async def _tick(self) -> None:
+        while not self._stop.is_set() and not self._stop_event.is_set():
             available = self.concurrency - self._active_jobs
             if available <= 0:
-                await asyncio.sleep(0.1)
+                try:
+                    await asyncio.wait_for(self._stop.wait(), timeout=0.1)
+                except TimeoutError:
+                    pass
                 continue
+            if self._shutdown_state != "RUNNING":
+                # Stop accepting new claims once shutting down; let in-flight
+                # jobs drain instead.
+                return
 
             now = datetime.now(UTC)
             with Session(engine) as session:
@@ -144,11 +244,7 @@ class MonitorWorker:
                     worker_id=self.worker_id,
                     commit=True,
                 )
-                # Collect IDs before the session closes: ORM instances are detached
-                # afterwards and must not be used outside this scope.
                 due_ids = [monitor.id for monitor in due]
-
-            self._queued = self._count_due(now)
             worker_queued_monitors.set(self._queued)
             self._update_monitor_gauges()
 
@@ -158,10 +254,19 @@ class MonitorWorker:
             if not due_ids:
                 return
 
-            # Process the whole batch concurrently while respecting the global
-            # concurrency cap. Claims are already leased, so parallel checks
-            # cannot duplicate work.
-            await asyncio.gather(*(self._process_monitor(monitor_id) for monitor_id in due_ids))
+            # Fire each check as a tracked task so the drain phase can await
+            # them with a bounded timeout. Claims are already leased, so
+            # parallel checks cannot duplicate work.
+            for monitor_id in due_ids:
+                task = asyncio.create_task(self._process_monitor(monitor_id))
+                self._drain_tasks.add(task)
+                task.add_done_callback(self._drain_tasks.discard)
+
+            # Yield so in-flight tasks can update _active_jobs (and release
+            # their leases) before we re-check capacity and claim the next
+            # batch. This keeps the concurrency cap enforced without blocking
+            # on a hung check.
+            await asyncio.sleep(0)
 
     async def _process_monitor(self, monitor_id: int) -> None:
         self._active_jobs += 1
@@ -173,18 +278,14 @@ class MonitorWorker:
                     return
                 now = datetime.now(UTC)
                 lease_expires_at = _aware(monitor.lease_expires_at)
-                if monitor.claimed_by != self.worker_id or (
-                    lease_expires_at is not None and lease_expires_at < now
-                ):
+                if monitor.claimed_by != self.worker_id or (lease_expires_at is not None and lease_expires_at < now):
                     # Lease was lost or reassigned; do not double-check.
                     return
 
                 # A per-monitor timeout can exceed the global worker timeout,
                 # so extend the lease before the slow request. The conditional
                 # update prevents overwriting a lease reassigned meanwhile.
-                extended_lease = now + timedelta(
-                    seconds=max(self.lease_seconds, monitor.timeout_seconds * 3 + 30)
-                )
+                extended_lease = now + timedelta(seconds=max(self.lease_seconds, monitor.timeout_seconds * 3 + 30))
                 renewed = session.execute(
                     update(Monitor)
                     .where(Monitor.id == monitor.id, Monitor.claimed_by == self.worker_id)
@@ -194,15 +295,17 @@ class MonitorWorker:
                     return
                 session.commit()
 
-                result = self._checker.check(
+                result = await asyncio.to_thread(
+                    self._checker.check,
                     monitor.url,
                     method=monitor.http_method,
                     expected_status_code=monitor.expected_status_code,
                     timeout_seconds=monitor.timeout_seconds,
                 )
-                monitor_service.update_monitor_after_check(
+                persisted = monitor_service.update_monitor_after_check(
                     session,
                     monitor,
+                    lease_owner=self.worker_id,
                     status_code=result.status_code,
                     latency_ms=result.latency_ms,
                     success=result.success,
@@ -210,6 +313,8 @@ class MonitorWorker:
                     response_size_bytes=result.response_size_bytes,
                     now=now,
                 )
+                if persisted is None:
+                    return
                 session.refresh(monitor)
                 owner = session.get(User, monitor.user_id)
                 recipient = owner.email if owner is not None and owner.is_active else None
@@ -231,19 +336,17 @@ class MonitorWorker:
             worker_active_jobs.set(self._active_jobs)
 
     def _heartbeat_loop(self) -> None:
-        while True:
+        while not self._stop_event.is_set():
             try:
                 self._write_heartbeat()
             except Exception as exc:  # noqa: BLE001
                 print(f"[worker] heartbeat error: {exc}", file=sys.stderr)
             time.sleep(max(1, settings.worker_heartbeat_seconds))
 
-    def _write_heartbeat(self) -> None:
+    def _write_heartbeat(self, status: str = "healthy") -> None:
         now = datetime.now(UTC)
         with Session(engine) as session:
-            heartbeat = session.exec(
-                select(WorkerHeartbeat).where(WorkerHeartbeat.worker_id == self.worker_id)
-            ).first()
+            heartbeat = session.exec(select(WorkerHeartbeat).where(WorkerHeartbeat.worker_id == self.worker_id)).first()
             if heartbeat is None:
                 heartbeat = WorkerHeartbeat(
                     worker_id=self.worker_id,
@@ -257,18 +360,34 @@ class MonitorWorker:
             heartbeat.active_jobs = self._active_jobs
             heartbeat.queued_count = self._queued
             heartbeat.last_success_at = self._last_success_at
-            heartbeat.status = "healthy"
+            heartbeat.status = status
+            session.commit()
+
+    def _release_own_leases(self) -> None:
+        """Defensively release leases still held by this worker.
+
+        Only called after drain, when no check is executing, so this never
+        releases a lease mid-check (requirement 4). Expired leases are reclaimed
+        by another worker via ``claim_due_monitors``.
+        """
+        with Session(engine) as session:
+            session.execute(
+                update(Monitor)
+                .where(Monitor.claimed_by == self.worker_id)  # type: ignore[arg-type]
+                .values(claimed_by=None, claimed_at=None, lease_expires_at=None)
+            )
             session.commit()
 
 
-def main() -> None:
+def main() -> int:
     worker = MonitorWorker(
         poll_interval=settings.monitoring_interval_seconds,
         concurrency=settings.monitoring_concurrency,
     )
     print(f"[worker] Pulse monitoring worker starting (id={worker.worker_id})...")
     worker.run()
+    return 1 if worker._forced_termination else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

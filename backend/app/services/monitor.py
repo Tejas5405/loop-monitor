@@ -124,8 +124,9 @@ def claim_due_monitors(
         )
         .order_by(Monitor.next_check_at)
         .limit(limit)
-        .with_for_update(skip_locked=True)
     )
+    if session.get_bind().dialect.name == "postgresql":
+        statement = statement.with_for_update(skip_locked=True)
     monitors = list(session.exec(statement).all())
 
     lease_until = now + timedelta(seconds=lease_seconds)
@@ -143,14 +144,22 @@ def update_monitor_after_check(
     session: Session,
     monitor: Monitor,
     *,
+    lease_owner: str | None = None,
     status_code: int | None,
     latency_ms: float | None,
     success: bool,
     error_message: str | None,
     response_size_bytes: int | None,
     now: datetime,
-) -> CheckResult:
+) -> CheckResult | None:
     """Persist a check result and update monitor health state."""
+    if lease_owner is not None:
+        locked = session.exec(
+            select(Monitor).where(Monitor.id == monitor.id).with_for_update()
+        ).first()
+        if locked is None or locked.claimed_by != lease_owner:
+            return None
+
     result = CheckResult(
         monitor_id=monitor.id,
         status_code=status_code,

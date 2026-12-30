@@ -75,6 +75,9 @@ class Settings(BaseSettings):
     # Worker
     worker_metrics_port: int = Field(default=9101)
     worker_heartbeat_seconds: int = Field(default=15)
+    worker_drain_timeout_seconds: int = Field(default=25)
+    check_total_timeout_seconds: float = Field(default=12.0)
+    worker_shutdown_log_level: str = Field(default="INFO")
 
     # Email / notifications
     smtp_host: str = Field(default="")

@@ -104,6 +104,7 @@ services:
       dockerfile: Dockerfile
     container_name: loop-worker
     restart: unless-stopped
+    stop_grace_period: "45s"
     command: ["python", "app/workers/monitor_worker.py"]
     # Internal-only metrics endpoint for Prometheus (never published to host).
     expose:

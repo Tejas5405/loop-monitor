@@ -1,5 +1,7 @@
 """HTTP monitoring checker with SSRF protection and real outbound requests."""
 
+import concurrent.futures
+import time
 from datetime import UTC, datetime
 from urllib.parse import urlparse
 
@@ -30,6 +32,10 @@ class CheckResult:
         self.resolved_ips = resolved_ips or []
 
 
+# Bounded pool so stuck lookups/requests cannot pile up without limit.
+_CHECK_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=4)
+
+
 class MonitorChecker:
     """Performs real HTTP checks against monitored targets."""
 
@@ -37,6 +43,7 @@ class MonitorChecker:
 
     def __init__(self, timeout_seconds: int | None = None) -> None:
         self.timeout_seconds = timeout_seconds or settings.monitoring_timeout_seconds
+        self.total_timeout = settings.check_total_timeout_seconds
 
     def check(
         self,
@@ -46,43 +53,31 @@ class MonitorChecker:
         expected_status_code: int = 200,
         timeout_seconds: int | None = None,
     ) -> CheckResult:
-        """Execute a single check against url using the configured method.
-
-        The hostname is resolved and validated once, then the connection is
-        pinned to the validated IP (with the original hostname preserved for
-        SNI, certificate verification, and the Host header). Redirects are
-        disabled to prevent redirect-based SSRF. A check succeeds only when the
-        response status exactly matches the monitor's expected status.
-        """
-        method = method.upper()
         timeout = timeout_seconds or self.timeout_seconds
+        method = method.upper()
         if method not in self.ALLOWED_METHODS:
-            return CheckResult(
-                status_code=None,
-                latency_ms=None,
-                success=False,
-                error_message=f"Unsupported HTTP method: {method}",
-            )
+            return CheckResult(status_code=None, latency_ms=None, success=False,
+                              error_message=f"Unsupported HTTP method: {method}")
         if timeout < 1:
-            return CheckResult(
-                status_code=None,
-                latency_ms=None,
-                success=False,
-                error_message=f"Invalid timeout: {timeout}s",
-            )
+            return CheckResult(status_code=None, latency_ms=None, success=False,
+                              error_message=f"Invalid timeout: {timeout}s")
 
+        deadline = time.monotonic() + self.total_timeout
+        future = _CHECK_POOL.submit(self._run, url, method, expected_status_code, timeout, deadline)
+        try:
+            return future.result(timeout=self.total_timeout)
+        except concurrent.futures.TimeoutError:
+            return CheckResult(status_code=None, latency_ms=None, success=False,
+                              error_message="check timed out")
+
+    def _run(self, url, method, expected_status_code, timeout, deadline) -> CheckResult:
         try:
             target = resolve_and_validate(url)
         except SSRFError as exc:
-            return CheckResult(
-                status_code=None,
-                latency_ms=None,
-                success=False,
-                error_message=f"SSRF validation failed: {exc}",
-            )
+            return CheckResult(status_code=None, latency_ms=None, success=False,
+                              error_message=f"SSRF validation failed: {exc}")
 
         original = urlparse(url)
-        # Normalize hostname for IDNA.
         original_hostname = original.hostname
         if original_hostname:
             try:
@@ -91,7 +86,6 @@ class MonitorChecker:
                 original_hostname = original.hostname
 
         headers = {"User-Agent": "Pulse-Monitor/0.1 (+https://pulse.local)"}
-        # Always preserve the original validated hostname in the Host header.
         host_header = original_hostname or target.hostname
         if original.port is not None:
             host_header = f"{host_header}:{original.port}"
@@ -100,15 +94,14 @@ class MonitorChecker:
 
         start = datetime.now(UTC)
         try:
-            with httpx.Client(
-                timeout=timeout,
-                follow_redirects=False,
-                headers=headers,
-            ) as client:
+            with httpx.Client(timeout=timeout, follow_redirects=False, headers=headers) as client:
                 with client.stream(method, target.url, extensions=extensions) as response:
                     response_size_bytes = 0
                     max_bytes = settings.max_response_body_bytes
                     for chunk in response.iter_bytes(chunk_size=8192):
+                        if time.monotonic() > deadline:
+                            return CheckResult(status_code=None, latency_ms=None, success=False,
+                                              error_message="check timed out", resolved_ips=list(target.ips))
                         response_size_bytes += len(chunk)
                         if response_size_bytes >= max_bytes:
                             break
@@ -125,28 +118,10 @@ class MonitorChecker:
                         response_size_bytes=response_size_bytes,
                         resolved_ips=list(target.ips),
                     )
-        except httpx.TimeoutException as exc:
+        except httpx.TimeoutException:
             latency_ms = (datetime.now(UTC) - start).total_seconds() * 1000
-            return CheckResult(
-                status_code=None,
-                latency_ms=round(latency_ms, 2),
-                success=False,
-                error_message=f"Request timed out after {timeout}s: {exc}",
-                resolved_ips=list(target.ips),
-            )
-        except httpx.NetworkError as exc:
-            return CheckResult(
-                status_code=None,
-                latency_ms=None,
-                success=False,
-                error_message=f"Network error: {exc}",
-                resolved_ips=list(target.ips),
-            )
-        except httpx.HTTPError as exc:
-            return CheckResult(
-                status_code=None,
-                latency_ms=None,
-                success=False,
-                error_message=f"HTTP error: {exc}",
-                resolved_ips=list(target.ips),
-            )
+            return CheckResult(status_code=None, latency_ms=round(latency_ms, 2), success=False,
+                              error_message="check timed out", resolved_ips=list(target.ips))
+        except Exception as exc:
+            return CheckResult(status_code=None, latency_ms=None, success=False,
+                              error_message=str(exc), resolved_ips=list(target.ips))
