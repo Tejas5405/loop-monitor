@@ -45,6 +45,22 @@ resource "aws_ecr_repository" "loop" {
   }
 }
 
+# 1b. Amazon ECR Repository for the React frontend (immutable tags + scan on push).
+# Dedicated from the backend `loop` repository so frontend image lifecycle,
+# scan results, and rollout cadence are decoupled from the API/worker images.
+resource "aws_ecr_repository" "frontend" {
+  name                 = "${var.project_name}-frontend"
+  image_tag_mutability = "IMMUTABLE"
+
+  image_scanning_configuration {
+    scan_on_push = true
+  }
+
+  encryption_configuration {
+    encryption_type = "AES256"
+  }
+}
+
 resource "aws_ecr_lifecycle_policy" "loop" {
   repository = aws_ecr_repository.loop.name
   policy = jsonencode({
@@ -74,6 +90,35 @@ resource "aws_ecr_lifecycle_policy" "loop" {
   })
 }
 
+resource "aws_ecr_lifecycle_policy" "frontend" {
+  repository = aws_ecr_repository.frontend.name
+  policy = jsonencode({
+    rules = [
+      {
+        rulePriority = 1
+        description  = "Expire untagged frontend images older than 7 days"
+        selection = {
+          tagStatus   = "untagged"
+          countType   = "sinceImagePushed"
+          countUnit   = "days"
+          countNumber = 7
+        }
+        action = { type = "expire" }
+      },
+      {
+        rulePriority = 2
+        description  = "Retain last 20 tagged frontend release images"
+        selection = {
+          tagStatus   = "any"
+          countType   = "imageCountMoreThan"
+          countNumber = 20
+        }
+        action = { type = "expire" }
+      }
+    ]
+  })
+}
+
 # 2. CloudWatch Log Groups
 resource "aws_cloudwatch_log_group" "api" {
   name              = "/ecs/${var.project_name}-${var.environment}/api"
@@ -82,6 +127,11 @@ resource "aws_cloudwatch_log_group" "api" {
 
 resource "aws_cloudwatch_log_group" "worker" {
   name              = "/ecs/${var.project_name}-${var.environment}/worker"
+  retention_in_days = var.environment == "prod" ? 30 : 14
+}
+
+resource "aws_cloudwatch_log_group" "frontend" {
+  name              = "/ecs/${var.project_name}-${var.environment}/frontend"
   retention_in_days = var.environment == "prod" ? 30 : 14
 }
 

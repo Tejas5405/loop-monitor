@@ -35,6 +35,26 @@ resource "aws_lb_target_group" "api" {
   }
 }
 
+# Frontend target group: React SPA served by Nginx on port 8080.
+# Health checks use /healthz (served by the frontend Nginx, never the API).
+resource "aws_lb_target_group" "frontend" {
+  name        = "${var.project_name}-${var.environment}-frontend-tg"
+  port        = 8080
+  protocol    = "HTTP"
+  vpc_id      = aws_vpc.main.id
+  target_type = "ip"
+
+  health_check {
+    path                = "/healthz"
+    protocol            = "HTTP"
+    matcher             = "200"
+    interval            = 30
+    timeout             = 5
+    healthy_threshold   = 2
+    unhealthy_threshold = 3
+  }
+}
+
 resource "aws_lb_listener" "http" {
   load_balancer_arn = aws_lb.main.arn
   port              = 80
@@ -52,7 +72,7 @@ resource "aws_lb_listener" "http" {
       }
     }
 
-    target_group_arn = var.acm_certificate_arn == "" ? aws_lb_target_group.api.arn : null
+    target_group_arn = var.acm_certificate_arn == "" ? aws_lb_target_group.frontend.arn : null
   }
 }
 
@@ -66,7 +86,45 @@ resource "aws_lb_listener" "https" {
 
   default_action {
     type             = "forward"
+    target_group_arn = aws_lb_target_group.frontend.arn
+  }
+}
+
+# Route /api/v1/* to the FastAPI API on port 8000. The path prefix is preserved
+# (not stripped) so FastAPI routes mounted under /api/v1 work unchanged.
+# Everything else falls through to the default action above (frontend TG, port 8080).
+resource "aws_lb_listener_rule" "api_https" {
+  count        = var.acm_certificate_arn != "" ? 1 : 0
+  listener_arn = aws_lb_listener.https[0].arn
+  priority     = 10
+
+  action {
+    type             = "forward"
     target_group_arn = aws_lb_target_group.api.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/api/v1/*"]
+    }
+  }
+}
+
+# Route /api/v1/* to the FastAPI API on port 8000 over HTTP when TLS is disabled (dev).
+resource "aws_lb_listener_rule" "api_http" {
+  count        = var.acm_certificate_arn == "" ? 1 : 0
+  listener_arn = aws_lb_listener.http.arn
+  priority     = 10
+
+  action {
+    type             = "forward"
+    target_group_arn = aws_lb_target_group.api.arn
+  }
+
+  condition {
+    path_pattern {
+      values = ["/api/v1/*"]
+    }
   }
 }
 
@@ -221,6 +279,43 @@ resource "aws_ecs_task_definition" "worker" {
   ])
 }
 
+# React frontend task definition: Nginx serves the production SPA on port 8080.
+# No secrets are required (static assets are baked into the image at build time).
+# The ALB forwards /api/v1/* to the API; the frontend container itself only
+# serves static files and the /healthz endpoint in AWS.
+resource "aws_ecs_task_definition" "frontend" {
+  family                   = "${var.project_name}-${var.environment}-frontend"
+  network_mode             = "awsvpc"
+  requires_compatibilities = ["FARGATE"]
+  cpu                      = "256"
+  memory                   = "512"
+  execution_role_arn       = aws_iam_role.ecs_execution.arn
+  task_role_arn            = aws_iam_role.ecs_task.arn
+
+  container_definitions = jsonencode([
+    {
+      name      = "frontend"
+      image     = "${aws_ecr_repository.frontend.repository_url}:${var.container_image_tag}"
+      essential = true
+      portMappings = [
+        { containerPort = 8080, protocol = "tcp" }
+      ]
+      environment = [
+        { name = "ENVIRONMENT", value = "production" },
+        { name = "DEBUG", value = "false" },
+      ]
+      logConfiguration = {
+        logDriver = "awslogs"
+        options = {
+          awslogs-group         = aws_cloudwatch_log_group.frontend.name
+          awslogs-region        = var.aws_region
+          awslogs-stream-prefix = "frontend"
+        }
+      }
+    }
+  ])
+}
+
 # ECS Fargate Services
 resource "aws_ecs_service" "api" {
   name            = "${var.project_name}-${var.environment}-api"
@@ -241,7 +336,16 @@ resource "aws_ecs_service" "api" {
     container_port   = 8000
   }
 
-  depends_on = [aws_lb_listener.http]
+  # The API target group is attached to the ALB through a listener rule
+  # (/api/v1/* -> API). The service must wait for the listener and the
+  # applicable listener rule (HTTP when TLS is disabled, HTTPS when ACM is set)
+  # before tasks are placed, otherwise the target group is not yet wired to a
+  # listener and registration fails.
+  depends_on = [
+    aws_lb_listener.http,
+    aws_lb_listener_rule.api_http,
+    aws_lb_listener_rule.api_https,
+  ]
 }
 
 resource "aws_ecs_service" "worker" {
@@ -256,4 +360,34 @@ resource "aws_ecs_service" "worker" {
     security_groups  = [aws_security_group.worker.id]
     assign_public_ip = false
   }
+}
+
+# Frontend ECS service: React SPA served by Nginx on port 8080, behind the ALB.
+# Zero public ingress; traffic enters only through the ALB (security group below).
+resource "aws_ecs_service" "frontend" {
+  name            = "${var.project_name}-${var.environment}-frontend"
+  cluster         = aws_ecs_cluster.main.id
+  task_definition = aws_ecs_task_definition.frontend.arn
+  desired_count   = var.frontend_desired_count
+  launch_type     = "FARGATE"
+
+  network_configuration {
+    subnets          = aws_subnet.private[*].id
+    security_groups  = [aws_security_group.frontend.id]
+    assign_public_ip = false
+  }
+
+  load_balancer {
+    target_group_arn = aws_lb_target_group.frontend.arn
+    container_name   = "frontend"
+    container_port   = 8080
+  }
+
+  # The frontend target group is the ALB default action on the HTTP listener
+  # (TLS disabled) or the HTTPS listener (TLS enabled). The service must wait
+  # for the listener that carries its target group before tasks are placed.
+  depends_on = [
+    aws_lb_listener.http,
+    aws_lb_listener.https,
+  ]
 }

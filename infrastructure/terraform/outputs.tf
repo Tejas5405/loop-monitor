@@ -38,6 +38,16 @@ output "cloudwatch_worker_log_group" {
   value       = aws_cloudwatch_log_group.worker.name
 }
 
+output "cloudwatch_frontend_log_group" {
+  description = "CloudWatch log group for the Loop frontend service"
+  value       = aws_cloudwatch_log_group.frontend.name
+}
+
+output "frontend_ecr_repository_url" {
+  description = "Amazon ECR repository URL for Loop frontend images"
+  value       = aws_ecr_repository.frontend.repository_url
+}
+
 output "rds_endpoint" {
   description = "RDS PostgreSQL endpoint (private subnet only)"
   value       = aws_db_instance.postgres.endpoint

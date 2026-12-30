@@ -175,6 +175,29 @@ resource "aws_security_group" "worker" {
   }
 }
 
+# Frontend security group: zero public ingress. Traffic enters only through the
+# ALB on port 8080. Worker metrics (port 9101) are intentionally not exposed.
+resource "aws_security_group" "frontend" {
+  name        = "${var.project_name}-${var.environment}-frontend-sg"
+  description = "Allow traffic only from the ALB to Loop frontend tasks on port 8080"
+  vpc_id      = aws_vpc.main.id
+
+  ingress {
+    description     = "ALB to frontend port 8080"
+    from_port       = 8080
+    to_port         = 8080
+    protocol        = "tcp"
+    security_groups = [aws_security_group.alb.id]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
 resource "aws_security_group" "migrate" {
   name        = "${var.project_name}-${var.environment}-migrate-sg"
   description = "One-shot migration task (no inbound; outbound DB and DNS only)"

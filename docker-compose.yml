@@ -145,6 +145,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.frontend
+      args:
+        NGINX_CONFIG: compose
     container_name: loop-frontend
     restart: unless-stopped
     ports:
