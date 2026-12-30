@@ -11,7 +11,11 @@ function resolveApiBase(): string {
   const env = (import.meta as any)?.env;
   const raw = (env?.VITE_API_URL as string | undefined)?.trim() || '';
   if (!raw) return '';
-  return raw.replace(/\/+$/, '');
+  let end = raw.length;
+  while (end > 0 && raw.charCodeAt(end - 1) === 47) {
+    end -= 1;
+  }
+  return raw.slice(0, end);
 }
 
 const API_BASE = resolveApiBase();
