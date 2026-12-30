@@ -661,6 +661,8 @@ export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: Dashbo
                           />
                           <Tooltip
                             contentStyle={CHART_THEME.tooltipStyle}
+                            labelStyle={CHART_THEME.tooltipLabelStyle}
+                            itemStyle={CHART_THEME.tooltipItemStyle}
                           />
                           <Area
                             type="monotone"
@@ -696,12 +698,17 @@ export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: Dashbo
                 <div className="space-y-4">
                   {/* Proportional Health Composition Bar */}
                   <div className="space-y-2">
-                    <div className="h-2.5 w-full rounded-[var(--radius-sm)] bg-[var(--surface-subtle)] border border-[var(--border-subtle)] overflow-hidden flex">
+                    <div
+                      className="h-2.5 w-full rounded-[var(--radius-sm)] bg-[var(--surface-subtle)] border border-[var(--border-subtle)] overflow-hidden flex"
+                      role="img"
+                      aria-label={`Fleet posture across ${data.monitorsCount} monitor${data.monitorsCount === 1 ? '' : 's'}: ${data.statusBreakdown.up} operational (${upPct}%), ${data.statusBreakdown.degraded} degraded (${degradedPct}%), ${data.statusBreakdown.down} down (${downPct}%), ${data.statusBreakdown.paused + data.statusBreakdown.pending} paused or pending.`}
+                    >
                       {upPct > 0 ? (
                         <div
                           className="h-full bg-[var(--status-up-solid)]"
                           style={{ width: `${upPct}%` }}
                           title={`Operational: ${data.statusBreakdown.up}`}
+                          aria-hidden="true"
                         />
                       ) : null}
                       {degradedPct > 0 ? (
@@ -709,6 +716,7 @@ export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: Dashbo
                           className="h-full bg-[var(--status-degraded-solid)]"
                           style={{ width: `${degradedPct}%` }}
                           title={`Degraded: ${data.statusBreakdown.degraded}`}
+                          aria-hidden="true"
                         />
                       ) : null}
                       {downPct > 0 ? (
@@ -716,6 +724,7 @@ export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: Dashbo
                           className="h-full bg-[var(--status-down-solid)]"
                           style={{ width: `${downPct}%` }}
                           title={`Down: ${data.statusBreakdown.down}`}
+                          aria-hidden="true"
                         />
                       ) : null}
                     </div>
@@ -724,18 +733,33 @@ export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: Dashbo
                         <dt className="text-[var(--text-secondary)]">Operational</dt>
                         <dd className="font-mono font-semibold tabular-nums text-[var(--status-up)]">
                           {data.statusBreakdown.up}
+                          {data.monitorsCount > 0 ? (
+                            <span className="ml-1.5 font-normal text-[var(--text-muted)]">
+                              ({upPct}%)
+                            </span>
+                          ) : null}
                         </dd>
                       </div>
                       <div className="py-2 flex items-center justify-between">
                         <dt className="text-[var(--text-secondary)]">Degraded</dt>
                         <dd className="font-mono font-semibold tabular-nums text-[var(--status-degraded)]">
                           {data.statusBreakdown.degraded}
+                          {data.monitorsCount > 0 ? (
+                            <span className="ml-1.5 font-normal text-[var(--text-muted)]">
+                              ({degradedPct}%)
+                            </span>
+                          ) : null}
                         </dd>
                       </div>
                       <div className="py-2 flex items-center justify-between">
                         <dt className="text-[var(--text-secondary)]">Down</dt>
                         <dd className="font-mono font-semibold tabular-nums text-[var(--status-down)]">
                           {data.statusBreakdown.down}
+                          {data.monitorsCount > 0 ? (
+                            <span className="ml-1.5 font-normal text-[var(--text-muted)]">
+                              ({downPct}%)
+                            </span>
+                          ) : null}
                         </dd>
                       </div>
                       <div className="py-2 flex items-center justify-between">
@@ -755,7 +779,14 @@ export function DashboardPage({ user, onNavigate, onRefreshUser, theme }: Dashbo
                         {data.monitorsCount}/{data.monitorsQuota}
                       </span>
                     </div>
-                    <div className="h-1.5 w-full rounded-[var(--radius-sm)] bg-[var(--surface-subtle)] overflow-hidden">
+                    <div
+                      className="h-1.5 w-full rounded-[var(--radius-sm)] bg-[var(--surface-subtle)] overflow-hidden"
+                      role="progressbar"
+                      aria-valuenow={data.monitorsCount}
+                      aria-valuemin={0}
+                      aria-valuemax={data.monitorsQuota}
+                      aria-label="Workspace monitor quota usage"
+                    >
                       <div
                         className="h-full bg-[var(--accent-signal)]"
                         style={{ width: `${quotaPct}%` }}

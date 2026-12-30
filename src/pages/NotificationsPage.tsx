@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Bell, CheckCircle2, FileText, Info, RefreshCw, Send, XCircle } from 'lucide-react';
+import { Bell, Info, RefreshCw, Send } from 'lucide-react';
 import { apiFetch } from '../api';
 import { classifyApiError } from '../utils/ux';
 import {
@@ -10,6 +10,7 @@ import {
   formatDateTime,
   PageHeader,
   SkeletonRows,
+  StatusLabel,
   Table,
   TableBody,
   TableCell,
@@ -20,29 +21,14 @@ import {
 } from '../components/ui';
 import type { NotificationItem } from '../types';
 
-function DeliveryStatus({ status }: { status: NotificationItem['delivery_status'] }) {
+function renderDeliveryStatus(status: NotificationItem['delivery_status']) {
   if (status === 'sent') {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--status-up)] whitespace-nowrap">
-        <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        Delivered
-      </span>
-    );
+    return <StatusLabel status="resolved" label="Delivered" />;
   }
   if (status === 'failed') {
-    return (
-      <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--status-down)] whitespace-nowrap">
-        <XCircle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        Failed
-      </span>
-    );
+    return <StatusLabel status="failed" label="Failed" />;
   }
-  return (
-    <span className="inline-flex items-center gap-1.5 text-xs font-medium text-[var(--text-secondary)] whitespace-nowrap">
-      <FileText className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-      Logged (dev)
-    </span>
-  );
+  return <StatusLabel status="pending" label="Logged" />;
 }
 
 function eventLabel(type: NotificationItem['event_type']): string {
@@ -232,7 +218,7 @@ export function NotificationsPage() {
                       {eventLabel(n.event_type)}
                     </TableCell>
                     <TableCell>
-                      <DeliveryStatus status={n.delivery_status} />
+                      {renderDeliveryStatus(n.delivery_status)}
                     </TableCell>
                     <TableCell numeric>{n.attempts}</TableCell>
                     <TableCell align="right" className="text-xs text-[var(--text-muted)] tabular-nums whitespace-nowrap">
@@ -269,7 +255,7 @@ export function NotificationsPage() {
                       {n.recipient_email} · {eventLabel(n.event_type)}
                     </p>
                   </div>
-                  <DeliveryStatus status={n.delivery_status} />
+                  {renderDeliveryStatus(n.delivery_status)}
                 </div>
                 {n.error_message ? (
                   <p className="text-xs text-[var(--status-down)] break-words">{n.error_message}</p>
@@ -283,6 +269,7 @@ export function NotificationsPage() {
                     size="sm"
                     disabled={retryingId === n.id}
                     onClick={() => void handleRetry(n)}
+                    aria-label={`Retry notification ${n.subject}`}
                   >
                     <RefreshCw
                       className={`w-3.5 h-3.5 ${retryingId === n.id ? 'animate-spin' : ''}`}

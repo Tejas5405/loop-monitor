@@ -17,6 +17,8 @@ export interface DialogProps {
   closeDisabled?: boolean;
   /** ARIA role override; defaults to 'dialog', use 'alertdialog' for confirmations. */
   role?: 'dialog' | 'alertdialog';
+  /** Optional explicit element to focus when the dialog opens. */
+  initialFocusRef?: React.RefObject<HTMLElement | null>;
 }
 
 const sizeClasses: Record<NonNullable<DialogProps['size']>, string> = {
@@ -39,16 +41,22 @@ export function Dialog({
   className,
   closeDisabled = false,
   role = 'dialog',
+  initialFocusRef,
 }: DialogProps) {
   const titleId = useId();
   const descriptionId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const onCloseRef = useRef(onClose);
   const closeDisabledRef = useRef(closeDisabled);
+  const roleRef = useRef(role);
+  const initialFocusRefRef = useRef(initialFocusRef);
 
   onCloseRef.current = onClose;
   closeDisabledRef.current = closeDisabled;
+  roleRef.current = role;
+  initialFocusRefRef.current = initialFocusRef;
 
   useEffect(() => {
     if (!open) return;
@@ -60,12 +68,42 @@ export function Dialog({
     const raf = requestAnimationFrame(() => {
       const panel = panelRef.current;
       if (!panel) return;
+      const isVisibleFocusable = (el: HTMLElement | null): el is HTMLElement =>
+        Boolean(el && !el.hasAttribute('disabled') && el.offsetParent !== null);
+
+      const explicitTarget = initialFocusRefRef.current?.current ?? null;
+      if (isVisibleFocusable(explicitTarget)) {
+        explicitTarget.focus();
+        return;
+      }
+
       const focusables = Array.from(
         panel.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
       ).filter((el) => el.offsetParent !== null);
-      if (focusables.length > 0) {
-        // For alertdialogs, avoid auto-focusing the close icon; focus the first action button if preferred
-        focusables[0].focus();
+      const nonCloseFocusables = focusables.filter(
+        (el) => el.getAttribute('data-dialog-close') !== 'true'
+      );
+
+      if (roleRef.current === 'alertdialog') {
+        const safeTarget =
+          nonCloseFocusables.find((el) => el.getAttribute('data-dialog-cancel') === 'true') ??
+          nonCloseFocusables[0];
+        if (safeTarget) {
+          safeTarget.focus();
+          return;
+        }
+        panel.focus();
+        return;
+      }
+
+      const bodyFocusables = bodyRef.current
+        ? Array.from(bodyRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+            (el) => el.offsetParent !== null
+          )
+        : [];
+      const target = bodyFocusables[0] ?? nonCloseFocusables[0] ?? focusables[0];
+      if (target) {
+        target.focus();
       } else {
         panel.focus();
       }
@@ -164,6 +202,7 @@ export function Dialog({
           </div>
           <button
             type="button"
+            data-dialog-close="true"
             disabled={closeDisabled}
             onClick={onClose}
             aria-label="Close dialog"
@@ -173,7 +212,7 @@ export function Dialog({
           </button>
         </div>
 
-        <div className="px-6 py-5 overflow-y-auto text-sm text-[var(--text-secondary)]">
+        <div ref={bodyRef} className="px-6 py-5 overflow-y-auto text-sm text-[var(--text-secondary)]">
           {children}
         </div>
 
@@ -219,7 +258,8 @@ export function ConfirmDialog({
   error = null,
   children,
 }: ConfirmDialogProps) {
-  const buttonVariant = variant === 'destructive' ? 'destructive' : variant === 'warning' ? 'primary' : 'primary';
+  const cancelBtnRef = useRef<HTMLButtonElement>(null);
+  const buttonVariant = variant === 'destructive' ? 'destructive' : 'primary';
 
   return (
     <Dialog
@@ -230,9 +270,16 @@ export function ConfirmDialog({
       size="sm"
       role="alertdialog"
       closeDisabled={loading}
+      initialFocusRef={cancelBtnRef}
       footer={
         <>
-          <Button variant="outline" disabled={loading} onClick={onClose}>
+          <Button
+            ref={cancelBtnRef}
+            data-dialog-cancel="true"
+            variant="outline"
+            disabled={loading}
+            onClick={onClose}
+          >
             {cancelLabel}
           </Button>
           <Button

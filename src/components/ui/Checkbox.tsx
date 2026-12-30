@@ -58,7 +58,7 @@ export const Checkbox = React.forwardRef<HTMLInputElement, CheckboxProps>(functi
             {...props}
           />
           <Check
-            className="pointer-events-none absolute w-3 h-3 text-white opacity-0 peer-checked:opacity-100 stroke-[3]"
+            className="pointer-events-none absolute w-3 h-3 text-[var(--brand-solid-fg)] opacity-0 peer-checked:opacity-100 stroke-[3]"
             aria-hidden="true"
           />
         </span>

@@ -8,8 +8,30 @@ export interface TooltipProps {
   className?: string;
 }
 
+const INTERACTIVE_TAGS = new Set(['button', 'a', 'input', 'select', 'textarea', 'summary']);
+
+type InteractiveChildProps = {
+  href?: string;
+  tabIndex?: number;
+  'aria-describedby'?: string;
+  onFocus?: React.FocusEventHandler;
+  onBlur?: React.FocusEventHandler;
+  onKeyDown?: React.KeyboardEventHandler;
+};
+
+function isFocusableElement(node: React.ReactNode): node is React.ReactElement<InteractiveChildProps> {
+  if (!React.isValidElement<InteractiveChildProps>(node)) return false;
+  if (typeof node.props.tabIndex === 'number' && node.props.tabIndex >= 0) return true;
+  if (typeof node.type === 'string') {
+    if (node.type === 'a') return Boolean(node.props.href);
+    return INTERACTIVE_TAGS.has(node.type);
+  }
+  return false;
+}
+
 /**
  * Lightweight WAI-ARIA Tooltip: opens on hover or keyboard focus, dismisses on Escape/blur.
+ * Avoids adding a redundant tabIndex wrapper when wrapping an already-focusable child.
  */
 export function Tooltip({ content, children, side = 'top', className }: TooltipProps) {
   const [open, setOpen] = useState(false);
@@ -19,19 +41,35 @@ export function Tooltip({ content, children, side = 'top', className }: TooltipP
     return <>{children}</>;
   }
 
-  return (
-    <span
-      className={cn('relative inline-flex items-center', className)}
-      onMouseEnter={() => setOpen(true)}
-      onMouseLeave={() => setOpen(false)}
-      onFocus={() => setOpen(true)}
-      onBlur={() => setOpen(false)}
-      onKeyDown={(e) => {
-        if (e.key === 'Escape') {
+  const childIsFocusable = isFocusableElement(children);
+
+  const renderTrigger = () => {
+    if (childIsFocusable) {
+      const existingDescribedBy = children.props['aria-describedby'];
+      const mergedDescribedBy = open
+        ? [existingDescribedBy, tooltipId].filter(Boolean).join(' ')
+        : existingDescribedBy;
+
+      return React.cloneElement(children, {
+        'aria-describedby': mergedDescribedBy,
+        onFocus: (e: React.FocusEvent) => {
+          children.props.onFocus?.(e);
+          setOpen(true);
+        },
+        onBlur: (e: React.FocusEvent) => {
+          children.props.onBlur?.(e);
           setOpen(false);
-        }
-      }}
-    >
+        },
+        onKeyDown: (e: React.KeyboardEvent) => {
+          children.props.onKeyDown?.(e);
+          if (e.key === 'Escape') {
+            setOpen(false);
+          }
+        },
+      });
+    }
+
+    return (
       <span
         tabIndex={0}
         aria-describedby={open ? tooltipId : undefined}
@@ -39,6 +77,27 @@ export function Tooltip({ content, children, side = 'top', className }: TooltipP
       >
         {children}
       </span>
+    );
+  };
+
+  return (
+    <span
+      className={cn('relative inline-flex items-center', className)}
+      onMouseEnter={() => setOpen(true)}
+      onMouseLeave={() => setOpen(false)}
+      onFocus={!childIsFocusable ? () => setOpen(true) : undefined}
+      onBlur={!childIsFocusable ? () => setOpen(false) : undefined}
+      onKeyDown={
+        !childIsFocusable
+          ? (e) => {
+              if (e.key === 'Escape') {
+                setOpen(false);
+              }
+            }
+          : undefined
+      }
+    >
+      {renderTrigger()}
       {open ? (
         <span
           id={tooltipId}
