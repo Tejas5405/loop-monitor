@@ -9,7 +9,7 @@ from datetime import UTC, datetime
 
 import pytest
 from app.workers import monitor_worker as mw
-from app.workers.monitor_worker import MonitorWorker
+from app.workers.monitor_worker import MonitorWorker, main
 
 
 def test_signal_handling_idempotent():
@@ -75,6 +75,56 @@ def test_drain_timeout_does_not_release_lease(monkeypatch):
     loop.run_until_complete(w._run_loop())
     loop.close()
     assert w._shutdown_state == "FORCED_TERMINATION"
+
+
+def test_forced_drain_does_not_release_leases(monkeypatch):
+    """A timed-out drain must leave leases intact so another worker cannot
+    duplicate a check that is still executing."""
+    w = MonitorWorker(poll_interval=1, concurrency=1, worker_id="w1", metrics_port=0)
+    w._drain_timeout = 0
+    released = {"n": 0}
+
+    def fake_release() -> None:
+        released["n"] += 1
+
+    monkeypatch.setattr(w, "_release_own_leases", fake_release)
+
+    async def slow():
+        await asyncio.sleep(5)
+
+    loop = asyncio.new_event_loop()
+    task = loop.create_task(slow())
+    w._drain_tasks.add(task)
+    task.add_done_callback(w._drain_tasks.discard)
+    w._stop.set()
+    loop.run_until_complete(w._run_loop())
+    loop.close()
+    assert w._shutdown_state == "FORCED_TERMINATION"
+    assert released["n"] == 0
+
+
+def test_normal_drain_releases_leases(monkeypatch):
+    """Once in-flight checks finish, the worker releases its remaining leases."""
+    w = MonitorWorker(poll_interval=1, concurrency=2, worker_id="w1", metrics_port=0)
+    released = {"n": 0}
+
+    def fake_release() -> None:
+        released["n"] += 1
+
+    monkeypatch.setattr(w, "_release_own_leases", fake_release)
+
+    async def quick():
+        await asyncio.sleep(0.05)
+
+    loop = asyncio.new_event_loop()
+    task = loop.create_task(quick())
+    w._drain_tasks.add(task)
+    task.add_done_callback(w._drain_tasks.discard)
+    w._stop.set()
+    loop.run_until_complete(w._run_loop())
+    loop.close()
+    assert w._shutdown_state == "STOPPED"
+    assert released["n"] == 1
 
 
 def test_heartbeat_stops_with_final_status(monkeypatch):
@@ -237,33 +287,34 @@ def test_concurrent_claim_while_saving():
     assert claimed_b == []
 
 
-def test_signal_handler_registered_on_loop():
-    """SIGTERM and SIGINT must be registered via signal.signal() so the
-    handler runs on the main thread and is reliably delivered even when
-    Python runs as PID 1 in a container."""
+def test_signal_handlers_installed_and_trigger_shutdown():
+    """SIGTERM/SIGINT must be installed on the loop's main thread and the
+    resulting handler must wake the asyncio loop (not rely on polling)."""
     w = MonitorWorker(poll_interval=1, concurrency=1, worker_id="w1", metrics_port=0)
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    w._loop = loop
+    w._stop = asyncio.Event()
+    w._stop_event.clear()
 
-    registered = []
+    registered = {}
 
     def fake_signal(sig, handler):
-        registered.append((sig, handler))
+        registered[sig] = handler
 
     with unittest.mock.patch("signal.signal", fake_signal):
-        # Replicate the signal registration from run()
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
+        w._install_signal_handlers(loop)
 
-        def handle_signal():
-            loop.call_soon_threadsafe(w._request_shutdown)
+    assert signal.SIGTERM in registered
+    assert signal.SIGINT in registered
 
-        signal.signal(signal.SIGTERM, handle_signal)
-        signal.signal(signal.SIGINT, handle_signal)
+    async def wait_stop():
+        await asyncio.wait_for(w._stop.wait(), timeout=2)
 
-        loop.close()
-
-    sigs = {sig for sig, _ in registered}
-    assert signal.SIGTERM in sigs
-    assert signal.SIGINT in sigs
+    registered[signal.SIGTERM](signal.SIGTERM, None)
+    loop.run_until_complete(wait_stop())
+    assert w._shutdown_state == "STOP_REQUESTED"
+    loop.close()
 
 
 def test_to_thread_keeps_event_loop_responsive():
@@ -386,3 +437,47 @@ def test_lease_not_released_during_active_thread(monkeypatch):
             success=True, error_message=None, response_size_bytes=10, now=now,
         )
         assert res is None, "stale write after lease loss must be rejected"
+
+
+def test_main_exit_code_forced(monkeypatch):
+    """main() must return exit code 1 when the drain is force-terminated."""
+    monkeypatch.setattr(MonitorWorker, "run", lambda self: setattr(self, "_forced_termination", True))
+    assert main() == 1
+
+
+def test_main_exit_code_normal(monkeypatch):
+    """main() must return exit code 0 when the drain completes normally."""
+    monkeypatch.setattr(MonitorWorker, "run", lambda self: setattr(self, "_forced_termination", False))
+    assert main() == 0
+
+
+def test_forced_drain_returns_immediately_without_release(monkeypatch):
+    """A timed-out drain must not release leases and must not wait for the
+    in-flight task to complete (it yields to stopTimeout instead)."""
+    w = MonitorWorker(poll_interval=1, concurrency=1, worker_id="w1", metrics_port=0, lease_seconds=5)
+    w._drain_timeout = 0
+    released = {"n": 0}
+
+    def fake_release() -> None:
+        released["n"] += 1
+
+    monkeypatch.setattr(w, "_release_own_leases", fake_release)
+
+    async def slow():
+        await asyncio.sleep(30)
+
+    loop = asyncio.new_event_loop()
+    task = loop.create_task(slow())
+    w._drain_tasks.add(task)
+    task.add_done_callback(w._drain_tasks.discard)
+    w._stop.set()
+
+    started_at = time.monotonic()
+    loop.run_until_complete(w._run_loop())
+    elapsed = time.monotonic() - started_at
+    loop.close()
+
+    assert w._shutdown_state == "FORCED_TERMINATION"
+    assert w._forced_termination is True
+    assert released["n"] == 0
+    assert elapsed < 2, f"drain waited {elapsed:.2f}s instead of returning immediately"

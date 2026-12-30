@@ -73,7 +73,7 @@ _cleanup_containers() {
 cleanup() {
   _stage "cleanup"
   _cleanup_containers
-  rm -f "$MIGRATE_LOG" "$UID_LOG" "$MON_LOG" "$PG_LOG" "$WORKER_LOG" /tmp/pgisready.out /tmp/dbcheck.out 2>/dev/null || true
+  rm -f "$MIGRATE_LOG" "$UID_LOG" "$MON_LOG" "$PG_LOG" "$WORKER_LOG" /tmp/pgisready.out /tmp/dbcheck.out /tmp/server_listening /tmp/server_hit /tmp/worker_check_started /tmp/release_health /tmp/health_responded /tmp/new_hit 2>/dev/null || true
 }
 trap cleanup EXIT
 
@@ -170,10 +170,13 @@ _log "migrations_done"
 
 ###############################################################################
 # 9. Test HTTP server startup (runs on the runner, reachable via host network)
+#    Holds /health open until /tmp/release_health appears, so a check started
+#    before shutdown stays in flight through drain. Records /new hits (ci-new
+#    must never be checked).
 ###############################################################################
 _stage "slow_server"
 python3 - "$PORT" <<'PY' &
-import socket, sys, time
+import os, socket, sys, threading, time
 port = int(sys.argv[1])
 s = socket.socket(socket.AF_INET6, socket.SOCK_STREAM); s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 try:
@@ -181,39 +184,89 @@ try:
 except (AttributeError, OSError):
     pass
 s.bind(("::", port)); s.listen(1)
-open("/tmp/server_hit","w").write("1")
-conn, _ = s.accept()
-open("/tmp/worker_check_started","w").write("1")
-conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
-time.sleep(30)
-conn.close(); s.close()
+open("/tmp/server_listening", "w").write("1")
+
+def read_request(conn):
+    data = b""
+    while b"\r\n\r\n" not in data:
+        chunk = conn.recv(4096)
+        if not chunk:
+            break
+        data += chunk
+        if len(data) > 65536:
+            break
+    return data
+
+def handle(conn):
+    try:
+        data = read_request(conn)
+        path = "/"
+        for line in data.split(b"\r\n"):
+            if line.startswith(b"GET ") or line.startswith(b"POST "):
+                parts = line.split()
+                if len(parts) > 1:
+                    path = parts[1].decode()
+                    break
+        if path == "/health":
+            open("/tmp/server_hit", "w").write("1")
+            open("/tmp/worker_check_started", "w").write("1")
+            while not os.path.exists("/tmp/release_health"):
+                time.sleep(0.05)
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+            open("/tmp/health_responded", "w").write("1")
+        elif path == "/new":
+            open("/tmp/new_hit", "w").write("1")
+            conn.sendall(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        else:
+            conn.sendall(b"HTTP/1.1 404\r\nContent-Length: 0\r\n\r\n")
+    except Exception:
+        pass
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+while True:
+    conn, _ = s.accept()
+    threading.Thread(target=handle, args=(conn,), daemon=True).start()
 PY
 SERVER_PID=$!
 trap 'kill $SERVER_PID 2>/dev/null || true; cleanup' EXIT
-sleep 1
+for i in $(seq 1 30); do
+  [ -f /tmp/server_listening ] && break
+  sleep 0.5
+done
+if [ ! -f /tmp/server_listening ]; then
+  fail "slow server did not start listening" 1
+fi
 _log "slow_server_started port=$PORT"
 
 ###############################################################################
-# 10. Due monitor insertion (before worker start so the worker's first tick
-#     claims it immediately; the worker poll interval is 60s by default and
-#     the test window is only 40s).
-###############################################################################
+# 10. Due monitor insertion (ci: due now -> /health; ci-new: due later -> /new)
 ###############################################################################
 _stage "monitor_insert"
 docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tA -c \
   "INSERT INTO users (email,hashed_password,is_active,created_at,updated_at) VALUES ('ci@x.com','x',true,now(),now());" >"$UID_LOG" 2>&1 || { _log "psql log:"; cat "$UID_LOG"; fail "insert user" 1; }
 USER_ID=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tA -c "SELECT id FROM users WHERE email='ci@x.com';") || fail "fetch user id" 1
+
+# ci is due now: the worker claims it and runs a slow /health check in flight.
 docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -c \
   "INSERT INTO monitors (user_id,name,url,monitor_type,http_method,expected_status_code,interval_seconds,timeout_seconds,failure_threshold,current_status,next_check_at,enabled,created_at,updated_at)
    VALUES ($USER_ID,'ci','http://localhost:$PORT/health','website','GET',200,60,5,3,'unknown',now() - interval '1 minute',true,now(),now());" >"$MON_LOG" 2>&1 || { _log "monitor log:"; cat "$MON_LOG"; fail "insert monitor" 1; }
-_log "monitor_inserted uid=$USER_ID"
+
+# ci-new is deliberately NOT due until after drain begins, so it must never be
+# claimed, leased, checked, or hit during this test.
+docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -c \
+  "INSERT INTO monitors (user_id,name,url,monitor_type,http_method,expected_status_code,interval_seconds,timeout_seconds,failure_threshold,current_status,next_check_at,enabled,created_at,updated_at)
+   VALUES ($USER_ID,'ci-new','http://localhost:$PORT/new','website','GET',200,60,5,3,'unknown',now() + interval '10 minutes',true,now(),now());" >"$MON_LOG" 2>&1 || { _log "monitor log:"; cat "$MON_LOG"; fail "insert ci-new monitor" 1; }
+_log "monitors_inserted uid=$USER_ID"
 
 ###############################################################################
-# Diagnostic: confirm the inserted monitor is visible and due in the DB the
-# worker queries (same DATABASE_URL / host network / 127.0.0.1:5432 / ci).
+# Diagnostics: confirm monitors are visible/due in the DB the worker queries.
 ###############################################################################
 MON_STATE=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tA -c \
-  "SELECT id, enabled, next_check_at, now() AS db_now, next_check_at <= now() AS due, claimed_by FROM monitors WHERE user_id=$USER_ID;" 2>&1) || true
+  "SELECT id, name, enabled, next_check_at, now() AS db_now, next_check_at <= now() AS due, claimed_by FROM monitors WHERE user_id=$USER_ID ORDER BY name;" 2>&1) || true
 _log "monitor state: $MON_STATE"
 
 CLAIM_STATE=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tA -c \
@@ -221,49 +274,7 @@ CLAIM_STATE=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -h 127.0.0
 _log "raw sql claimable: $CLAIM_STATE"
 
 ###############################################################################
-# Diagnostic: run the claim-equivalent SQLAlchemy query from the backend
-# image itself, using the same DATABASE_URL the worker uses. Isolates whether
-# the Python worker sees the due monitor.
-###############################################################################
-PY_CLAIM=$(docker run --rm --network "$NETWORK_MODE" \
-  -e DATABASE_URL="$DBURL" -e SECRET_KEY="$SECRET_KEY" \
-  "$IMAGE" python -c "
-from sqlmodel import create_engine, Session, select
-from app.core.config import settings
-from app.models.db import Monitor
-from datetime import UTC, datetime
-e = create_engine(settings.database_url)
-with Session(e) as s:
-    rows = s.exec(select(Monitor.id).where(
-        Monitor.enabled.is_(True),
-        Monitor.next_check_at <= datetime.now(UTC),
-    )).all()
-    print(','.join(str(r) for r in rows) or 'none')
-" 2>&1) || true
-_log "python sqlalchemy claimable: $PY_CLAIM"
-
-###############################################################################
-# Diagnostic: print the settings the worker actually sees (DATABASE_URL,
-# monitoring_interval_seconds, monitoring_concurrency, ssrf_allow_loopback)
-# to confirm env vars are honored by pydantic-settings.
-###############################################################################
-WORKER_SETTINGS=$(docker run --rm --network "$NETWORK_MODE" \
-  -e DATABASE_URL="$DBURL" -e SECRET_KEY="$SECRET_KEY" \
-  -e MONITORING_INTERVAL_SECONDS=1 -e SSRF_ALLOW_LOOPBACK=true \
-  -e ALLOWED_PORTS="80,443,$PORT" \
-  "$IMAGE" python -c "
-from app.core.config import settings
-print(f'database_url={settings.database_url}')
-print(f'monitoring_interval_seconds={settings.monitoring_interval_seconds}')
-print(f'monitoring_concurrency={settings.monitoring_concurrency}')
-print(f'ssrf_allow_loopback={settings.ssrf_allow_loopback}')
-print(f'allowed_ports={settings.allowed_ports}')
-" 2>&1) || true
-_log "worker settings: $WORKER_SETTINGS"
-
-###############################################################################
-# 13. Worker container creation (started after the monitor is inserted so the
-#     worker's first tick claims the due monitor immediately).
+# 13. Worker container creation
 ###############################################################################
 _stage "worker_start"
 docker run -d --name "$WORKER_CONTAINER" --network "$NETWORK_MODE" \
@@ -274,44 +285,13 @@ docker run -d --name "$WORKER_CONTAINER" --network "$NETWORK_MODE" \
 _log "worker_container_started"
 
 ###############################################################################
-# 14. Worker readiness
+# 14. Worker readiness: wait until the worker has begun its in-flight /health check
 ###############################################################################
 _stage "worker_ready"
 if ! docker inspect -f '{{.State.Running}}' "$WORKER_CONTAINER" 2>/dev/null | grep -q true; then
   _log "worker logs:"; docker logs "$WORKER_CONTAINER" 2>&1 | tail -40 || true
   fail "worker not running" 1
 fi
-for i in $(seq 1 40); do
-  [ -f /tmp/server_hit ] && break
-  sleep 1
-done
-if [ ! -f /tmp/server_hit ]; then
-  _log "worker logs:"; docker logs "$WORKER_CONTAINER" 2>&1 | tail -40 || true
-  fail "worker never started check" 1
-fi
-_log "worker_ready_server_up"
-
-###############################################################################
-# Diagnostic: run a fresh MonitorWorker._tick() in docker exec to see if the
-# _tick() code path itself claims the monitor (isolating if the issue is the
-# running worker's instance/context vs the code).
-###############################################################################
-NEW_TICK=$(docker exec "$WORKER_CONTAINER" python -c "
-import asyncio
-from app.workers.monitor_worker import MonitorWorker
-
-async def main():
-    w = MonitorWorker(poll_interval=1, concurrency=5)
-    await w._tick()
-
-asyncio.run(main())
-" 2>&1) || true
-_log "new MonitorWorker._tick: $NEW_TICK"
-
-###############################################################################
-# 15. Worker check-start confirmation (worker actually began executing a check)
-###############################################################################
-_stage "worker_check_started"
 for i in $(seq 1 40); do
   [ -f /tmp/worker_check_started ] && break
   sleep 1
@@ -320,36 +300,105 @@ if [ ! -f /tmp/worker_check_started ]; then
   _log "worker logs:"; docker logs "$WORKER_CONTAINER" 2>&1 | tail -40 || true
   fail "worker never began monitor check" 1
 fi
-_log "worker_check_started uid=$UID"
+_log "worker_ready_server_up"
 
 ###############################################################################
-# 16. Docker stop request
+# Parse the real worker id from the worker logs so completion can be attributed
+# to the actual worker (not a diagnostic).
+###############################################################################
+WORKER_ID=$(docker logs "$WORKER_CONTAINER" 2>&1 | grep -oE 'id=[^)]+' | tail -1 | sed 's/^id=//')
+_log "real worker id: $WORKER_ID"
+[ -n "$WORKER_ID" ] || fail "could not parse worker id from logs" 1
+
+###############################################################################
+# 15. Docker stop request (backgrounded). Initiate stop while the /health check
+#    is in flight so drain is exercised.
 ###############################################################################
 _stage "docker_stop"
 START=$(date +%s)
-docker stop -t 35 "$WORKER_CONTAINER" >/dev/null || fail "docker stop" 1
+docker stop -t 35 "$WORKER_CONTAINER" >/dev/null 2>&1 &
+STOP_PID=$!
+_log "docker stop initiated (pid=$STOP_PID)"
+
+###############################################################################
+# Wait for the worker to enter DRAINING (stop received, no new claims).
+###############################################################################
+_stage "drain_wait"
+for i in $(seq 1 40); do
+  if docker logs "$WORKER_CONTAINER" 2>&1 | grep -q "drain start"; then
+    _log "drain_start_detected"
+    break
+  fi
+  sleep 1
+done
+if ! docker logs "$WORKER_CONTAINER" 2>&1 | grep -q "drain start"; then
+  _log "worker logs:"; docker logs "$WORKER_CONTAINER" 2>&1 | tail -40 || true
+  fail "worker never entered drain" 1
+fi
+
+###############################################################################
+# Mid-drain assertion: the REAL worker (parsed from logs) must hold the slow
+# /health lease. This attributes the in-flight check to the worker and fails
+# if a diagnostic stole the claim.
+###############################################################################
+MID_DRAIN_CLAIMED=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT claimed_by FROM monitors WHERE name='ci';" 2>&1) || true
+_log "mid-drain ci claimed_by=$MID_DRAIN_CLAIMED worker_id=$WORKER_ID"
+[ "$MID_DRAIN_CLAIMED" = "$WORKER_ID" ] || fail "ci not held by real worker during drain (expected $WORKER_ID, got $MID_DRAIN_CLAIMED)" 1
+
+###############################################################################
+# Make ci-new due AFTER drain begins. The worker is draining so it must not
+# claim it. ci-new must never be checked, leased, or hit.
+###############################################################################
+docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -c \
+  "UPDATE monitors SET next_check_at = now() - interval '1 minute' WHERE name='ci-new';" >/dev/null 2>&1 || fail "make ci-new due" 1
+_log "ci-new made due after drain start"
+
+###############################################################################
+# Release the held /health response so the in-flight check completes during
+# drain. The response is sent after stop initiation (stop was backgrounded
+# before drain start).
+###############################################################################
+_stage "release_response"
+echo 1 > /tmp/release_health
+for i in $(seq 1 40); do
+  [ -f /tmp/health_responded ] && break
+  sleep 0.5
+done
+if [ ! -f /tmp/health_responded ]; then
+  _log "worker logs:"; docker logs "$WORKER_CONTAINER" 2>&1 | tail -40 || true
+  fail "/health response was never released" 1
+fi
+_log "health_responded (response sent after stop initiation)"
+
+###############################################################################
+# Wait for docker stop to complete, then inspect the container exit code.
+###############################################################################
+wait $STOP_PID || true
+STOP_CODE=$?
 END=$(date +%s)
-CODE=$(docker inspect -f '{{.State.ExitCode}}' "$WORKER_CONTAINER")
-_log "STOP_SECONDS=$((END-START)) EXIT_CODE=$CODE"
+STOP_SECONDS=$((END-START))
+CODE=$(docker inspect -f '{{.State.ExitCode}}' "$WORKER_CONTAINER" 2>/dev/null || echo unknown)
+_log "STOP_SECONDS=$STOP_SECONDS STOP_CODE=$STOP_CODE EXIT_CODE=$CODE"
 
 ###############################################################################
-# 17. Worker exit and status inspection (already captured above)
-###############################################################################
-_stage "worker_exit"
-_log "worker_exit code=$CODE"
-
-###############################################################################
-# 18. Database assertions
+# 16. Assertions
 ###############################################################################
 _stage "assertions"
 RESULTS=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT count(*) FROM check_results;")
-CLAIMED=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT claimed_by FROM monitors;")
-_log "RESULTS=$RESULTS CLAIMED_BY=$CLAIMED"
+CLAIMED_CI=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT claimed_by FROM monitors WHERE name='ci';")
+CLAIMED_CI_NEW=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT claimed_by FROM monitors WHERE name='ci-new';")
+RESULTS_CI_NEW=$(docker exec "$PG_CONTAINER" env PGPASSWORD="$DBPW" psql -v ON_ERROR_STOP=1 -h 127.0.0.1 -U "$DBCI" -d "$DBCI" -tAc "SELECT count(*) FROM check_results cr JOIN monitors m ON cr.monitor_id=m.id WHERE m.name='ci-new';")
+_log "RESULTS=$RESULTS CLAIMED_CI=$CLAIMED_CI CLAIMED_CI_NEW=$CLAIMED_CI_NEW RESULTS_CI_NEW=$RESULTS_CI_NEW STOP_SECONDS=$STOP_SECONDS"
+
 [ "$CODE" = "0" ] || fail "worker exit code $CODE (expected 0)" 1
-[ "$RESULTS" = "1" ] || fail "check_results=$RESULTS (expected 1)" 1
-[ -z "$CLAIMED" ] || fail "lease not released: $CLAIMED" 1
+[ "$RESULTS" = "1" ] || fail "check_results=$RESULTS (expected 1; only ci checked)" 1
+[ -z "$CLAIMED_CI" ] || fail "ci lease not released: $CLAIMED_CI" 1
+[ "$RESULTS_CI_NEW" = "0" ] || fail "ci-new was checked ($RESULTS_CI_NEW results)" 1
+[ -z "$CLAIMED_CI_NEW" ] || fail "ci-new leased: $CLAIMED_CI_NEW" 1
+[ ! -f /tmp/new_hit ] || fail "ci-new /new was hit by the server" 1
+[ "$STOP_SECONDS" -lt 35 ] || fail "docker stop took $STOP_SECONDSs (>= 35s grace)" 1
 _log "PASS container_shutdown"
 
 ###############################################################################
-# 19. Cleanup (runs via EXIT trap on success and failure)
+# 17. Cleanup (runs via EXIT trap on success and failure)
 ###############################################################################

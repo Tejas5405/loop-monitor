@@ -96,7 +96,7 @@ jobs:
           DATABASE_TEST_URL: ${{ env.DATABASE_TEST_URL }}
           SECRET_KEY: ${{ env.SECRET_KEY }}
           ENVIRONMENT: ${{ env.ENVIRONMENT }}
-        run: uv run --locked --no-sync --no-build python -m pytest tests/test_worker_integration.py tests/test_worker_leases.py tests/test_worker_heartbeat.py tests/test_worker_runtime.py -q
+        run: uv run --locked --no-sync --no-build python -m pytest tests/test_worker_integration.py tests/test_worker_leases.py tests/test_worker_claim_concurrency.py tests/test_worker_heartbeat.py tests/test_worker_runtime.py -q
 
   frontend:
     name: Frontend (React, TypeScript, Vite)

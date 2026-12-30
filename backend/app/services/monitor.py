@@ -125,6 +125,8 @@ def claim_due_monitors(
         .order_by(Monitor.next_check_at)
         .limit(limit)
     )
+    if session.get_bind().dialect.name == "postgresql":
+        statement = statement.with_for_update(skip_locked=True)
     monitors = list(session.exec(statement).all())
 
     lease_until = now + timedelta(seconds=lease_seconds)

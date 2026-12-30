@@ -28,13 +28,11 @@ COPY --from=builder /app/.venv /app/.venv
 COPY app ./app
 COPY alembic.ini ./alembic.ini
 COPY migrations ./migrations
-RUN apt-get update && apt-get install -y --no-install-recommends dumb-init && \
-    rm -rf /var/lib/apt/lists/*
-
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh
 
-RUN apt-get update && apt-get install -y --no-install-recommends tini && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends tini && \
+    rm -rf /var/lib/apt/lists/*
 
 # Non-root user
 RUN groupadd -r pulse && useradd -r -g pulse -d /app -s /sbin/nologin pulse && \

@@ -10,6 +10,7 @@ liveness and queue depth are observable from the API/DB.
 
 import asyncio
 import os
+import signal
 import socket
 import sys
 import threading
@@ -82,22 +83,58 @@ class MonitorWorker:
         self._stop = asyncio.Event()
         self._stop_event = threading.Event()
         self._drain_tasks: set[asyncio.Task] = set()
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._forced_termination = False
 
     def _request_shutdown(self) -> None:
-        """Request graceful shutdown (called from signal handler via event loop)."""
+        """Request graceful shutdown.
+
+        Safe to call from the main-thread signal handler or from tests. The
+        asyncio event is updated through ``call_soon_threadsafe`` so the loop
+        wakes up even when the signal arrives while it is blocked in epoll.
+        """
         if self._shutdown_state == "RUNNING":
             self._shutdown_state = "STOP_REQUESTED"
-        self._stop.set()
         self._stop_event.set()
+        loop = self._loop
+        if loop is not None and not loop.is_closed():
+            try:
+                loop.call_soon_threadsafe(self._stop.set)
+            except RuntimeError:
+                self._stop.set()
+        else:
+            self._stop.set()
         print(
             f"[worker] shutdown requested (id={self.worker_id}); shutdown state={self._shutdown_state}",
             file=sys.stderr,
             flush=True,
         )
 
+    def _install_signal_handlers(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Register SIGTERM/SIGINT handlers on the loop's main thread.
+
+        ``signal.signal`` is used (rather than ``loop.add_signal_handler``) so
+        the handler is delivered reliably regardless of which process is PID 1.
+        The worker must be in the foreground (entrypoint uses ``exec``) so the
+        kernel delivers the container's SIGTERM to this process directly.
+        """
+        self._loop = loop
+
+        def _handle_signal(signum: int, frame: object) -> None:
+            self._request_shutdown()
+
+        try:
+            signal.signal(signal.SIGTERM, _handle_signal)
+            signal.signal(signal.SIGINT, _handle_signal)
+        except ValueError:
+            print(
+                "[worker] warning: cannot install signal handlers outside the main thread",
+                file=sys.stderr,
+                flush=True,
+            )
+
     def run(self) -> None:
-        import sys as _sys
-        print('[worker] run() started', file=_sys.stderr, flush=True)
+        print(f"[worker] run() started (id={self.worker_id})", file=sys.stderr, flush=True)
         self._running = True
         worker_up.set(1)
 
@@ -108,12 +145,11 @@ class MonitorWorker:
 
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
+        self._loop = loop
         self._stop = asyncio.Event()
+        self._stop_event.clear()
 
-        # Graceful shutdown is triggered via /tmp/pulse_shutdown flag file
-        # created by the entrypoint's SIGTERM trap. The main loop polls
-        # this flag via os.path.exists() so no signal handler is required.
-        pass
+        self._install_signal_handlers(loop)
 
         heartbeat = threading.Thread(target=self._heartbeat_loop, daemon=True)
         heartbeat.start()
@@ -124,18 +160,19 @@ class MonitorWorker:
             print("[worker] run_loop done, shutting down", flush=True)
             worker_up.set(0)
             loop.close()
-            # Stop the heartbeat thread and write a final "stopped" heartbeat
-            # so observability reflects the orderly shutdown.
+            # Stop the heartbeat thread and write a final heartbeat so
+            # observability reflects the orderly shutdown.
             self._stop_event.set()
             heartbeat.join(timeout=5)
+            final_status = "forced_termination" if self._forced_termination else "stopped"
             try:
-                self._write_heartbeat(status="stopped")
+                self._write_heartbeat(status=final_status)
             except Exception as exc:  # noqa: BLE001
                 print(f"[worker] final heartbeat error: {exc}", file=sys.stderr)
-            print("[worker] run() exiting", flush=True)
+            print(f"[worker] run() exiting ({final_status})", flush=True)
 
     async def _run_loop(self) -> None:
-        while not self._stop.is_set() and not self._stop_event.is_set() and not os.path.exists('/tmp/pulse_shutdown'):
+        while not self._stop.is_set() and not self._stop_event.is_set():
             try:
                 await self._tick()
             except Exception:  # noqa: BLE001
@@ -147,7 +184,7 @@ class MonitorWorker:
 
         # Drain phase: stop accepting new claims, let in-flight jobs finish.
         self._shutdown_state = "DRAINING"
-        print(f"[worker] drain start (tasks={len(self._drain_tasks)})", flush=True)
+        print(f"[worker] drain start (in_flight={len(self._drain_tasks)})", flush=True)
         if self._drain_tasks:
             try:
                 await asyncio.wait_for(
@@ -155,8 +192,13 @@ class MonitorWorker:
                     timeout=self._drain_timeout,
                 )
             except TimeoutError:
+                self._forced_termination = True
                 self._shutdown_state = "FORCED_TERMINATION"
-                print(f"[worker] drain timed out after {self._drain_timeout}s", flush=True)
+                print(
+                    f"[worker] drain timed out after {self._drain_timeout}s; "
+                    "leaving leases to expire instead of releasing them mid-check",
+                    flush=True,
+                )
                 return
         self._shutdown_state = "STOPPED"
         print("[worker] drain complete", flush=True)
@@ -179,7 +221,7 @@ class MonitorWorker:
             return int(session.exec(statement).one())
 
     async def _tick(self) -> None:
-        while not self._stop.is_set() and not self._stop_event.is_set() and not os.path.exists('/tmp/pulse_shutdown'):
+        while not self._stop.is_set() and not self._stop_event.is_set():
             available = self.concurrency - self._active_jobs
             if available <= 0:
                 try:
@@ -337,14 +379,15 @@ class MonitorWorker:
             session.commit()
 
 
-def main() -> None:
+def main() -> int:
     worker = MonitorWorker(
         poll_interval=settings.monitoring_interval_seconds,
         concurrency=settings.monitoring_concurrency,
     )
     print(f"[worker] Pulse monitoring worker starting (id={worker.worker_id})...")
     worker.run()
+    return 1 if worker._forced_termination else 0
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())
