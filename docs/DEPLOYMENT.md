@@ -4,11 +4,13 @@
 
 ## Production Topology
 
-- **Amazon ECR**: Immutable container repository with `scan_on_push = true`.
-- **Amazon ECS Fargate**: Separate services for the Loop API and Monitoring Worker.
+- **Vercel**: Hosts the React frontend (SPA) on its edge network with automatic Git-based deployments.
+- **Amazon ECR**: Immutable container repository for backend images (`loop-monitor`) with `scan_on_push = true`.
+- **Amazon ECS Fargate**: Separate services for the Loop API and Monitoring Worker (backend only).
 - **Amazon RDS PostgreSQL**: Private, encrypted `db.t4g.micro` with 7-day automated backups.
 - **AWS Secrets Manager**: Stores `JWT_SECRET`, `DATABASE_URL`, and SMTP credentials.
 - **Amazon CloudWatch**: Structured JSON logs (14-day retention) and Container Insights.
+- **Application Load Balancer**: Public-facing ALB with TLS (ACM) and HTTP→HTTPS redirect. Routes `/api/v1/*` to the FastAPI API (port `8000`, `/ready` health check). All other traffic is handled by Vercel.
 - **GitHub Actions OIDC**: Federates deployments via short-lived STS tokens scoped strictly to the `loop-monitor` repository.
 
 ## Steps (Authorized Environments Only)

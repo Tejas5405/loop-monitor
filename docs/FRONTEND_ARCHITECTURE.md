@@ -31,7 +31,7 @@ Backend-only dependencies remain available for the temporary Node reference impl
 
 `src/api.ts` centralizes all HTTP access through `apiFetch<T>()`.
 
-- Bearer tokens are kept in JavaScript memory, not `localStorage`.
+- Bearer tokens are kept in `sessionStorage` (XSS-readable; in-memory storage is a future hardening option).
 - Unauthorized responses trigger one centralized session-expiry flow.
 - Retry-After handling and error classification are centralized.
 - Route-level API calls use paths such as `/api/auth/me`, `/api/monitors`, `/api/incidents`, `/api/deployments`, `/api/notifications`, `/api/status/:slug`, and `/api/monitors/validate-url`.
@@ -59,7 +59,17 @@ Expected FastAPI integration work:
 - Canonical Vite configuration is root `vite.config.ts`.
 - Tailwind 4 is used through `@tailwindcss/vite`; no Tailwind 3 configuration is active in the canonical frontend.
 
-## Verification
+## AWS Backend Integration (Vercel Frontend)
+
+The React frontend is hosted on Vercel and communicates with the FastAPI backend on AWS ECS/Fargate:
+
+- **Frontend hosting**: Vercel edge network with automatic Git-based deployments.
+- **Backend hosting**: FastAPI API on AWS ECS/Fargate behind an Application Load Balancer.
+- **API base URL**: Vercel environment variable (`VITE_API_URL`) pointing to the ALB DNS name or custom domain.
+- **CORS**: Backend CORS middleware configured to allow Vercel domain(s).
+- **ALB routing**: `/api/v1/*` → FastAPI API (port 8000, `/ready` health check). All other traffic handled by Vercel.
+- **TLS**: ACM certificate on ALB with HTTP→HTTPS redirect.
+- **No frontend secrets**: Static assets only; no backend credentials in the frontend.
 
 Stage 4 verification completed with:
 
