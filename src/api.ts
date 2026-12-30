@@ -7,6 +7,22 @@
  */
 import { parseRetryAfterSeconds } from './utils/ux';
 
+function resolveApiBase(): string {
+  const env = (import.meta as any)?.env;
+  const raw = (env?.VITE_API_URL as string | undefined)?.trim() || '';
+  if (!raw) return '';
+  return raw.replace(/\/+$/, '');
+}
+
+const API_BASE = resolveApiBase();
+
+function toAbsoluteUrl(path: string): string {
+  if (!API_BASE) return path;
+  if (path.startsWith('http://') || path.startsWith('https://')) return path;
+  const normalized = path.startsWith('/') ? path : `/${path}`;
+  return `${API_BASE}${normalized}`;
+}
+
 let accessToken: string | null = sessionStorage.getItem('loop_access_token');
 let onUnauthorizedHandler: ((reason?: string) => void) | null = null;
 let unauthorizedDispatched = false;
@@ -489,7 +505,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
   // Auth registration is a two-step FastAPI flow: create account, login, then load user.
   if (path === '/api/auth/register' && method === 'POST') {
     const body = options.body ? JSON.parse(String(options.body)) : {};
-    const registerResponse = await fetch(normalizePath('/api/auth/register'), {
+    const registerResponse = await fetch(toAbsoluteUrl(normalizePath('/api/auth/register')), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: body.email, password: body.password }),
@@ -500,7 +516,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
         retryAfterSec: parseRetryAfterSeconds(registerResponse.headers.get('retry-after')),
       });
     }
-    const loginResponse = await fetch(normalizePath('/api/auth/login'), {
+    const loginResponse = await fetch(toAbsoluteUrl(normalizePath('/api/auth/login')), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ email: body.email, password: body.password }),
@@ -511,7 +527,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
         retryAfterSec: parseRetryAfterSeconds(loginResponse.headers.get('retry-after')),
       });
     }
-    const meResponse = await fetch(normalizePath('/api/auth/me'), {
+    const meResponse = await fetch(toAbsoluteUrl(normalizePath('/api/auth/me')), {
       headers: { Authorization: `Bearer ${loginData.access_token}` },
     });
     const meData = await meResponse.json().catch(() => null);
@@ -534,7 +550,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 
   let res: Response;
   try {
-    res = await fetch(fastPath, {
+    res = await fetch(toAbsoluteUrl(fastPath), {
       ...options,
       method,
       headers,
@@ -576,7 +592,7 @@ export async function apiFetch<T>(path: string, options: RequestInit = {}): Prom
 
   if (path === '/api/auth/login') {
     const loginData = data as { access_token: string; token_type: string };
-    const meResponse = await fetch(normalizePath('/api/auth/me'), {
+    const meResponse = await fetch(toAbsoluteUrl(normalizePath('/api/auth/me')), {
       headers: { Authorization: `Bearer ${loginData.access_token}` },
     });
     const meData = await meResponse.json().catch(() => null);
